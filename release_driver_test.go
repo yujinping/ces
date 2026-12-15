@@ -373,3 +373,63 @@ func TestToolSyncEndToEnd(t *testing.T) {
 		t.Fatalf("status drift 应退出 1，实际 %d", code)
 	}
 }
+
+func TestProbeIgnoresPathCopyInOtherDir(t *testing.T) {
+	// 目标安装目录没有、但 PATH 里有同名工具：不应被当成“本目录已安装”而跳过安装。
+	binDir := t.TempDir()
+	bin := fakeBinary("1.2.0")
+	if err := os.WriteFile(filepath.Join(binDir, "demo"), bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	cfg := testConfig("http://127.0.0.1:1", "")
+	drv := newReleaseDriver(cfg)
+
+	u := demoUnit("1.2.0")
+	u.Install.Dir = t.TempDir() // 另一个空目录
+	p, err := drv.Probe(u)
+	if err != nil {
+		t.Fatalf("Probe: %v", err)
+	}
+	if p.Installed {
+		t.Fatalf("目标目录为空时不应报告已安装: %+v", p)
+	}
+	pl, err := drv.Plan(u, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pl.Action != ActionInstall {
+		t.Fatalf("应计划安装，实际 %q (%s)", pl.Action, pl.Reason)
+	}
+}
+
+func TestPlanBlockedWhenManagedByNpm(t *testing.T) {
+	// PATH 里的同名命令在 node_modules 下 → 判为 npm 托管，sync 不替换文件
+	base := t.TempDir()
+	npmDir := filepath.Join(base, "lib", "node_modules", "demo")
+	if err := os.MkdirAll(npmDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(npmDir, "demo"), fakeBinary("1.0.0"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", npmDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	cfg := testConfig("http://127.0.0.1:1", "")
+	drv := newReleaseDriver(cfg)
+	u := demoUnit("1.2.0")
+	u.Install.Dir = t.TempDir()
+	p, err := drv.Probe(u)
+	if err != nil {
+		t.Fatalf("Probe: %v", err)
+	}
+	if p.Manager != "npm" {
+		t.Fatalf("应识别为 npm 托管，实际 %q (%s)", p.Manager, p.Path)
+	}
+	pl, err := drv.Plan(u, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pl.Action != ActionBlocked {
+		t.Fatalf("托管型应 blocked，实际 %q (%s)", pl.Action, pl.Reason)
+	}
+}

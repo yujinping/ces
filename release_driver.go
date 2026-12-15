@@ -34,7 +34,7 @@ func newReleaseDriver(cfg config) *releaseDriver {
 		api:    cfg.ghAPI(),
 		mirror: cfg.ghMirror(),
 		cache:  blobCacheDir(),
-		client: &http.Client{Timeout: 60 * time.Second},
+		client: &http.Client{Timeout: 5 * time.Minute},
 	}
 }
 
@@ -430,7 +430,8 @@ func extractFromZip(blobPath, cmd string) ([]byte, error) {
 	return io.ReadAll(rc)
 }
 
-// Probe：找到当前安装位置与真实版本（看安装 dir 优先，再看 PATH）。
+// Probe：目标目录里有就是已安装；没有但 PATH 里有，记录位置与托管方（用于防误伤），
+// 但不当作"本目录已安装"——不然换 --dir 时会误跳过安装。
 func (d *releaseDriver) Probe(u Unit) (Probe, error) {
 	dir := expandHome(u.Install.Dir)
 	target := filepath.Join(dir, u.Install.Cmd)
@@ -443,18 +444,18 @@ func (d *releaseDriver) Probe(u Unit) (Probe, error) {
 			real = r
 		}
 		p.Path = real
-		p.Installed = true
 	}
-	if !p.Installed {
-		return p, nil
+	if p.Path != "" {
+		if real, err := filepath.EvalSymlinks(p.Path); err == nil {
+			p.Path = real
+		}
+		p.Manager = detectManager(p.Path)
+		p.Owner = ownerOf(p.Path)
+		p.Writable = writableDir(filepath.Dir(p.Path))
 	}
-	if real, err := filepath.EvalSymlinks(p.Path); err == nil {
-		p.Path = real
+	if p.Installed {
+		p.Version = probeVersion(p.Path)
 	}
-	p.Manager = detectManager(p.Path)
-	p.Owner = ownerOf(p.Path)
-	p.Writable = writableDir(filepath.Dir(p.Path))
-	p.Version = probeVersion(p.Path)
 	return p, nil
 }
 
@@ -477,8 +478,8 @@ func (d *releaseDriver) Plan(u Unit, p Probe) (Plan, error) {
 		pl.Action = ActionDowngrade
 		pl.Reason = "降级"
 	}
-	// 防误伤：被 brew/npm 托管或不可写 → 不动文件，给出替代指引。
-	if p.Installed && p.Manager != "release" && p.Manager != "unknown" {
+	// 防误伤：被 brew/npm 托管（目标目录或 PATH 里发现）或不可写 → 不动文件，给出替代指引。
+	if p.Manager != "release" && p.Manager != "unknown" && p.Manager != "" {
 		pl.Action = ActionBlocked
 		pl.Reason = fmt.Sprintf("由 %s 托管（%s），不替换；请用 %s 自己的命令升级", p.Manager, p.Path, p.Manager)
 	}
