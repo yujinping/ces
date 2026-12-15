@@ -183,6 +183,18 @@ func (c config) toolsDir() string {
 	return expandHome(c.Tools.Dir)
 }
 
+// skillsCacheDir 是本地缓存根目录：SKILLS_CACHE 优先，否则 os.UserCacheDir()/skills。
+func skillsCacheDir() string {
+	if env := strings.TrimSpace(os.Getenv("SKILLS_CACHE")); env != "" {
+		return env
+	}
+	base, err := os.UserCacheDir()
+	if err != nil {
+		base = os.TempDir()
+	}
+	return filepath.Join(base, "skills")
+}
+
 // toolAutopush：upgrade 成功后是否自动 commit+push，默认开。
 func (c config) toolAutopush() bool {
 	return c.Tools.Autopush == nil || *c.Tools.Autopush

@@ -5,9 +5,11 @@ import (
 	"os"
 )
 
-// cmdSelf 是 self 子命令入口。阶段 0 只提供空壳，自更新在阶段 4 实现
-// （见 docs/plan-tools.md：self update / rollback / 文档与发布）。
+// cmdSelf 是 self 子命令入口：目前只有自更新。
 func cmdSelf(args []string) int {
-	fmt.Fprintln(os.Stderr, "错误: self 子命令尚未实现（docs/plan-tools.md 阶段 4 起提供）")
-	return 2
+	if len(args) == 0 || args[0] != "update" {
+		fmt.Fprintln(os.Stderr, "用法: skills self update [--check] [--version V] [--json]")
+		return 2
+	}
+	return cmdSelfUpdate(args[1:])
 }

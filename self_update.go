@@ -1,0 +1,242 @@
+package main
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"flag"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+)
+
+const (
+	selfUpdateRepo      = "yujinping/skillctl"
+	selfUpdateChecksums = "checksums.txt"
+	selfUpdateCacheFile = "self-update.json"
+)
+
+// selfUpdateInfo 是一次自更新查询的结果。
+type selfUpdateInfo struct {
+	Current string `json:"current"`
+	Latest  string `json:"latest"`
+	Update  bool   `json:"update"`
+	Tag     string `json:"tag,omitempty"`
+	Asset   string `json:"asset,omitempty"`
+	URL     string `json:"url,omitempty"`
+	SHA256  string `json:"sha256,omitempty"`
+}
+
+// selfUpdateRequest 是 runSelfUpdate 的输入；Exe/NoExec 供测试注入。
+type selfUpdateRequest struct {
+	Check   bool
+	Version string
+	Config  string
+	Exe     string
+	JSON    bool
+	NoExec  bool
+}
+
+func selfUpdateAssetName(goos, goarch string) string {
+	name := "skills-" + goos + "-" + goarch
+	if goos == "windows" {
+		name += ".exe"
+	}
+	return name
+}
+
+// resolveSelfUpdate 查 release 并选出当前平台资产与 sha256。
+// want 为空/latest 取最新；否则按指定版本（自动补 v）取对应 tag。
+func resolveSelfUpdate(cfg config, current, want string) (selfUpdateInfo, error) {
+	gh := newReleaseDriver(cfg)
+	want = strings.TrimSpace(want)
+	tag := ""
+	if want != "" && want != "latest" {
+		tag = want
+		if !strings.HasPrefix(tag, "v") {
+			tag = "v" + tag
+		}
+	}
+	rel, err := gh.fetchRelease(selfUpdateRepo, tag)
+	if err != nil {
+		return selfUpdateInfo{}, err
+	}
+	latest := strings.TrimPrefix(strings.TrimSpace(rel.TagName), "v")
+	if latest == "" {
+		return selfUpdateInfo{}, fmt.Errorf("%s 的 release 没有 tag_name", selfUpdateRepo)
+	}
+	assetName := selfUpdateAssetName(runtime.GOOS, runtime.GOARCH)
+	var asset ghAsset
+	found := false
+	for _, a := range rel.Assets {
+		if a.Name == assetName {
+			asset = a
+			found = true
+			break
+		}
+	}
+	if !found {
+		names := make([]string, 0, len(rel.Assets))
+		for _, a := range rel.Assets {
+			names = append(names, a.Name)
+		}
+		return selfUpdateInfo{}, fmt.Errorf("%s@%s: 没有当前平台资产 %q（有：%s）", selfUpdateRepo, rel.TagName, assetName, strings.Join(names, ", "))
+	}
+	sumsBody, serr := gh.fetchAsset(rel, selfUpdateChecksums)
+	if serr != nil {
+		return selfUpdateInfo{}, serr
+	}
+	sum := sumsLookup(string(sumsBody), assetName)
+	if sum == "" {
+		return selfUpdateInfo{}, fmt.Errorf("%s@%s: %s 里没有 %s 的 sha256", selfUpdateRepo, rel.TagName, selfUpdateChecksums, assetName)
+	}
+	info := selfUpdateInfo{
+		Current: current,
+		Latest:  latest,
+		Tag:     rel.TagName,
+		Asset:   assetName,
+		URL:     gh.mirrorURL(asset.URL),
+		SHA256:  strings.ToLower(sum),
+	}
+	if want == "" || want == "latest" {
+		info.Update = compareVersion(current, latest) < 0
+	} else {
+		info.Update = current != latest
+	}
+	return info, nil
+}
+
+// applySelfUpdate 下载并校验资产，成功后原子替换 target；失败不动原文件。
+func applySelfUpdate(target string, info selfUpdateInfo, client *http.Client) error {
+	if runtime.GOOS == "windows" {
+		return fmt.Errorf("Windows 不支持自替换，请手工下载 %s", info.Asset)
+	}
+	if client == nil {
+		client = &http.Client{Timeout: 5 * time.Minute}
+	}
+	if strings.TrimSpace(info.URL) == "" {
+		return fmt.Errorf("缺少下载地址")
+	}
+	resp, err := client.Get(info.URL)
+	if err != nil {
+		return fmt.Errorf("下载 %s 失败: %w", info.Asset, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("下载 %s 失败: HTTP %d", info.Asset, resp.StatusCode)
+	}
+	dir := filepath.Dir(target)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".skills-new-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	h := sha256.New()
+	if _, err := io.Copy(io.MultiWriter(tmp, h), resp.Body); err != nil {
+		tmp.Close()
+		return fmt.Errorf("下载 %s 失败: %w", info.Asset, err)
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	got := hex.EncodeToString(h.Sum(nil))
+	if !strings.EqualFold(got, info.SHA256) {
+		return fmt.Errorf("校验失败：%s 的 sha256 期望 %s，实际 %s（拒绝替换）", info.Asset, info.SHA256, got)
+	}
+	if err := os.Chmod(tmpName, 0o755); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, target); err != nil {
+		return fmt.Errorf("替换 %s 失败: %w", target, err)
+	}
+	return nil
+}
+
+// selfExecutable 返回当前可执行文件的真实路径（软链先解析）。
+func selfExecutable() (string, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	if real, rerr := filepath.EvalSymlinks(exe); rerr == nil {
+		return real, nil
+	}
+	return exe, nil
+}
+
+func runSelfUpdate(req selfUpdateRequest) int {
+	cfg, _, err := loadUserConfig(req.Config)
+	if err != nil {
+		return fail(err)
+	}
+	info, err := resolveSelfUpdate(cfg, version, req.Version)
+	if err != nil {
+		return fail(err)
+	}
+	if req.Check {
+		if req.JSON {
+			printJSON(info)
+		} else if info.Update {
+			fmt.Printf("有更新: %s -> %s\n", version, info.Latest)
+		} else {
+			fmt.Printf("已是最新版本 %s\n", info.Latest)
+		}
+		if info.Update {
+			return 1
+		}
+		return 0
+	}
+	if !info.Update {
+		if req.JSON {
+			printJSON(info)
+		} else {
+			fmt.Printf("已是最新版本 %s\n", info.Latest)
+		}
+		return 0
+	}
+	exe := req.Exe
+	if exe == "" {
+		exe, err = selfExecutable()
+		if err != nil {
+			return fail(err)
+		}
+	}
+	if err := applySelfUpdate(exe, info, nil); err != nil {
+		return fail(err)
+	}
+	if req.JSON {
+		printJSON(info)
+	} else {
+		fmt.Printf("已更新 skills %s -> %s\n", version, info.Latest)
+	}
+	if !req.NoExec && runtime.GOOS != "windows" {
+		if rerr := reexecSelf(exe, os.Args); rerr != nil {
+			fmt.Fprintf(os.Stderr, "提示: 新版本已安装，重新执行失败: %v\n", rerr)
+		}
+	}
+	return 0
+}
+
+func cmdSelfUpdate(args []string) int {
+	fs := flag.NewFlagSet("self update", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	cfgPath := fs.String("config", "", "配置文件（默认 ~/.config/skills/config.toml）")
+	check := fs.Bool("check", false, "只检查是否有新版本（有更新退出 1）")
+	want := fs.String("version", "", "更新到指定版本（默认最新）")
+	jsonOut := fs.Bool("json", false, "以 JSON 输出")
+	if !parseOrFail(fs, args) {
+		return 2
+	}
+	if fs.NArg() != 0 {
+		return fail(fmt.Errorf("用法: skills self update [--check] [--version V] [--json]"))
+	}
+	return runSelfUpdate(selfUpdateRequest{Check: *check, Version: *want, Config: *cfgPath, JSON: *jsonOut})
+}
