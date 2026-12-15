@@ -1,0 +1,77 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestSelfDriverProbeResolveApplyVerify(t *testing.T) {
+	// 假的 uv：版本存在文件里，`uv self update` 把它改成 0.6.0
+	state := filepath.Join(t.TempDir(), "uv-version")
+	if err := os.WriteFile(state, []byte("0.5.0"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	body := `
+case "$1" in
+  --version) echo "uv $(cat "$UV_STATE")" ;;
+  self)
+    echo "$@" >> "$UV_LOG"
+    echo "0.6.0" > "$UV_STATE"
+    ;;
+esac
+`
+	t.Setenv("UV_STATE", state)
+	logPath := filepath.Join(t.TempDir(), "uv.log")
+	t.Setenv("UV_LOG", logPath)
+	writeFakeScript(t, "uv", body)
+
+	fg := newFakeGitHub(t, map[string]map[string][]byte{"v0.6.0": {}})
+	cfg := testConfig(fg.srv.URL, "")
+	drv := &selfDriver{gh: newReleaseDriver(cfg)}
+
+	u := Unit{
+		Kind:          "tool",
+		ID:            "uv",
+		Manager:       "self",
+		Source:        Source{Repo: "astral-sh/uv"},
+		SelfUpdateCmd: "uv self update",
+		Version:       "0.5.0",
+		Install:       InstallSpec{Cmd: "uv"},
+	}
+
+	p, err := drv.Probe(u)
+	if err != nil {
+		t.Fatalf("Probe: %v", err)
+	}
+	if !p.Installed || p.Version != "0.5.0" || p.Manager != "self" {
+		t.Fatalf("Probe 不对: %+v", p)
+	}
+
+	resolved, err := drv.Resolve(u, "")
+	if err != nil {
+		t.Fatalf("Resolve: %v", err)
+	}
+	if resolved.Version != "0.6.0" {
+		t.Fatalf("Resolve 应取 latest tag 0.6.0，实际 %q", resolved.Version)
+	}
+
+	pl, err := drv.Plan(resolved, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pl.Action != ActionUpgrade {
+		t.Fatalf("应 upgrade，实际 %q", pl.Action)
+	}
+	if err := drv.Apply(resolved, pl, ApplyOpts{}); err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	logged, _ := os.ReadFile(logPath)
+	if !strings.Contains(string(logged), "self update") {
+		t.Fatalf("应执行官方自更新命令，日志: %q", logged)
+	}
+	if err := drv.Verify(resolved); err != nil {
+		t.Fatalf("Apply 后 Verify 应通过: %v", err)
+	}
+}

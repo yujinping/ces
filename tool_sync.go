@@ -21,9 +21,13 @@ type toolSyncItem struct {
 	Detail  string `json:"detail,omitempty"`
 }
 
-// registerToolDrivers 按配置注册内置 tool driver（阶段 1 只有 release）。
+// registerToolDrivers 按配置注册内置 tool driver：release / npm / brew / self。
 func registerToolDrivers(cfg config) {
-	registerDriver("tool", "release", newReleaseDriver(cfg))
+	gh := newReleaseDriver(cfg)
+	registerDriver("tool", "release", gh)
+	registerDriver("tool", "npm", &npmDriver{})
+	registerDriver("tool", "brew", &brewDriver{})
+	registerDriver("tool", "self", &selfDriver{gh: gh})
 }
 
 // unitMatchesMachine 判断本机是否在 unit.Machines 里（缺省 ["*"]）。
@@ -127,13 +131,16 @@ func cmdToolSync(args []string) int {
 		if derr != nil {
 			return failOne(derr)
 		}
-		// artifacts 懒填充：lock 里没有当前平台的条目时，按锁定的 version 现解析（只读，不写锁）
-		if _, ok := u.Artifacts[currentPlatform()]; !ok {
-			resolved, rerr := drv.Resolve(u, u.Version)
-			if rerr != nil {
-				return failOne(rerr)
+		// artifacts 懒填充只对 release 有意义：lock 里没有当前平台的条目时，
+		// 按锁定的 version 现解析（只读，不写锁）。npm/brew/self 不依赖 artifacts。
+		if u.Manager == "release" {
+			if _, ok := u.Artifacts[currentPlatform()]; !ok {
+				resolved, rerr := drv.Resolve(u, u.Version)
+				if rerr != nil {
+					return failOne(rerr)
+				}
+				u = resolved
 			}
-			u = resolved
 		}
 		p, perr := drv.Probe(u)
 		if perr != nil {
@@ -214,6 +221,10 @@ func cmdToolSync(args []string) int {
 		inLock := make(map[string]bool, len(units))
 		for i, u := range units {
 			inLock[u.ID] = true
+			// manifest 只记录我们直接装进 tools 目录的工具；npm/brew/self 不归我们删除。
+			if u.Manager != "release" {
+				continue
+			}
 			if results[i].Action == "error" || results[i].Action == "blocked" || results[i].Action == "skipped" {
 				continue
 			}

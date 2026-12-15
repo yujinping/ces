@@ -25,9 +25,11 @@ type Unit struct {
 	Artifacts map[string]Artifact `json:"artifacts,omitempty"`
 	Install   InstallSpec         `json:"install"`
 	VerifyCmd string              `json:"verify,omitempty"`
-	Machines  []string            `json:"machines,omitempty"`
-	UpdatedBy string              `json:"updated_by,omitempty"`
-	UpdatedAt string              `json:"updated_at,omitempty"`
+	// SelfUpdateCmd 是 manager=self 时调用的官方自更新命令（如 "uv self update"）。
+	SelfUpdateCmd string   `json:"self_update_cmd,omitempty"`
+	Machines      []string `json:"machines,omitempty"`
+	UpdatedBy     string   `json:"updated_by,omitempty"`
+	UpdatedAt     string   `json:"updated_at,omitempty"`
 }
 
 // Source 是解析器需要的定位信息；字段按 manager 取用。
@@ -176,6 +178,24 @@ func validateUnit(u Unit) error {
 	}
 	if u.Install.Cmd == "" {
 		return fmt.Errorf("%s: install.cmd 为空", u.ID)
+	}
+	switch u.Manager {
+	case "release":
+		if u.Source.Repo == "" {
+			return fmt.Errorf("%s: release 需要 source.repo", u.ID)
+		}
+	case "npm":
+		if u.Source.Package == "" {
+			return fmt.Errorf("%s: npm 需要 source.package", u.ID)
+		}
+	case "brew":
+		if u.Source.Formula == "" {
+			return fmt.Errorf("%s: brew 需要 source.formula", u.ID)
+		}
+	case "self":
+		if u.SelfUpdateCmd == "" {
+			return fmt.Errorf("%s: self 需要 self_update_cmd", u.ID)
+		}
 	}
 	for _, m := range u.Machines {
 		if strings.TrimSpace(m) == "" {

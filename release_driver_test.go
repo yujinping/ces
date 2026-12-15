@@ -30,7 +30,7 @@ func newFakeGitHub(t *testing.T, releases map[string]map[string][]byte) *fakeGit
 	fg.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := r.URL.Path
 		switch {
-		case strings.HasPrefix(path, "/repos/o/r/releases/latest"):
+		case strings.HasPrefix(path, "/repos/") && strings.HasSuffix(path, "/releases/latest"):
 			// 最新 = 版本号最大的 tag
 			tags := make([]string, 0, len(fg.releases))
 			for tag := range fg.releases {
@@ -43,8 +43,8 @@ func newFakeGitHub(t *testing.T, releases map[string]map[string][]byte) *fakeGit
 				}
 			}
 			fg.writeRelease(w, best)
-		case strings.HasPrefix(path, "/repos/o/r/releases/tags/"):
-			fg.writeRelease(w, strings.TrimPrefix(path, "/repos/o/r/releases/tags/"))
+		case strings.Contains(path, "/releases/tags/"):
+			fg.writeRelease(w, path[strings.Index(path, "/releases/tags/")+len("/releases/tags/"):])
 		case strings.HasPrefix(path, "/dl/"):
 			rest := strings.TrimPrefix(path, "/dl/")
 			parts := strings.SplitN(rest, "/", 2)

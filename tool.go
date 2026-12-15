@@ -20,8 +20,10 @@ func cmdTool(args []string) int {
 		return cmdToolStatus(rest)
 	case "upgrade":
 		return cmdToolUpgrade(rest)
-	case "adopt", "rollback":
-		fmt.Fprintf(os.Stderr, "错误: tool %s 尚未实现（docs/plan-tools.md 阶段 3/4 起提供）\n", sub)
+	case "adopt":
+		return cmdToolAdopt(rest)
+	case "rollback":
+		fmt.Fprintf(os.Stderr, "错误: tool %s 尚未实现（docs/plan-tools.md 阶段 4 起提供）\n", sub)
 		return 2
 	default:
 		fmt.Fprintf(os.Stderr, "未知子命令 tool %s\n", sub)
