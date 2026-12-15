@@ -1,0 +1,186 @@
+# spec：tools —— 把 CLI 版本也纳入 lock + sync
+
+状态：待实现 · 2026-12-15 · 基线 `v0.3.0` · 关联 `docs/plan-tools.md`
+
+## 1. 目标与非目标
+
+**目标**
+
+1. 一台机器升级 CLI 后写入仓库并 push；其他机器一条 `skills sync` 收敛到**同一版本**（允许降级）。
+2. 一个工具一个 JSON 文件，多机并发改不同工具时 git 不冲突。
+3. 新增一个工具（实例）**不写代码**；新增一种来源/管理器只加一个 driver。
+4. 单二进制、一次配置、自更新；新机器 `install.sh` + `skills init` + `skills sync` 三步到位。
+5. 技能同步行为不变：`skills.lock.json` 仍是技能的唯一清单，`config.toml` 仍是"装到哪、怎么启用"。
+
+**非目标（本版明确不做）**
+
+- 不接管 dotfiles / launchd / 系统配置。未来若做，作为新 `kind` 的 driver 加，不改核心。
+- 不替代 brew / npm：托管型工具只记录版本、报告 drift，不手改安装目录。
+- 不改 `skills.lock.json` 的 schema（含 `docs/design-v2.md` 那份未入库的 lock v2 草案；它与本 spec 正交，**不要顺手合并**）。
+
+## 2. Unit 信封
+
+一切被同步的对象都归一成 `Unit`。工具写在 `tools/<id>.json`（一工具一文件，键名与 `id` 一致）。
+
+```json
+{
+  "kind": "tool",
+  "id": "rust-anything",
+  "manager": "release",
+  "source": {
+    "repo": "erkamyaman/rust-anything",
+    "tag": "v$VERSION",
+    "asset": "rust-anything-v$VERSION-$TRIPLE.tar.gz",
+    "sums": "SHA256SUMS"
+  },
+  "version": "6.1.0",
+  "artifacts": {
+    "darwin-amd64": { "name": "rust-anything-v6.1.0-x86_64-apple-darwin.tar.gz", "sha256": "6a8e…a907" }
+  },
+  "install": { "cmd": "rust-anything", "dir": "~/.local/bin" },
+  "verify": "rust-anything --version",
+  "machines": ["*"],
+  "updated_by": "mac-mini",
+  "updated_at": "2026-12-15T14:00:00Z"
+}
+```
+
+| 字段 | 必填 | 说明 |
+| --- | --- | --- |
+| `kind` | 是 | 现在只有 `tool`；未来 `files`、`service` 等 |
+| `id` | 是 | 与文件名一致，`[a-z0-9][a-z0-9-]*` |
+| `manager` | 是 | `release` / `npm` / `brew` / `self`，决定用哪个 driver |
+| `source` | 是 | 解析器需要的定位信息；`release` 用 repo+tag/asset/sums 模板 |
+| `version` | 是 | **期望版本，全局唯一**（不做按机器的版本分叉） |
+| `artifacts` | 否 | 按平台键 `os-arch`（`darwin-amd64`、`linux-arm64`）存产物名与 sha256 |
+| `install` | 是 | 命令名与安装目录（`dir` 省略时用 `[tools].dir`） |
+| `verify` | 否 | 安装后的健康检查；缺省 `"<cmd> --version"` |
+| `machines` | 否 | 机器名通配，缺省 `["*"]`；不匹配的机器 `sync` 跳过并标 `skipped` |
+| `updated_by` / `updated_at` | 否 | 谁在哪台机器改的，`status` 用 |
+
+**平台键与懒填充**：`upgrade` 只写当前平台的 `artifacts` 条目；别的平台 `sync` 发现缺自己的键时，
+按 `source` 重新解析该版本、用上游 `sums` 校验后补写该条目并 push。跨平台一致性不靠"所有产物一次录全"。
+
+## 3. Driver 接口
+
+核心只做一件事：`desired vs actual → plan → apply → verify → 记账`。所有差异进 driver。
+
+```go
+type Probe struct {          // 本机现状
+    Installed bool
+    Version   string
+    Path      string         // 真实路径（解析软链后）
+    Manager   string         // 实际是谁在管：release/npm/brew/self/unknown
+    Owner     string
+    Writable  bool
+}
+
+type Plan struct {           // 计划
+    Action string            // install | upgrade | downgrade | skip | blocked
+    From, To string
+    Reason string            // blocked 时给人看的原因与建议命令
+}
+
+type Driver interface {
+    Probe(u Unit) (Probe, error)                  // 只读，不下载
+    Resolve(u Unit, want string) (Unit, error)    // 补全 version + 当前平台 artifact
+    Plan(u Unit, p Probe) (Plan, error)
+    Apply(u Unit, pl Plan, opt ApplyOpts) error   // 下载/校验/安装/切换/失败回滚
+    Verify(u Unit) error                          // 版本 + 健康检查
+}
+```
+
+driver 注册表按 `manager` 取；`kind` 决定走哪张表。`ApplyOpts` 至少含 `DryRun`、`Backup bool`、`Force bool`。
+
+**内置 manager**
+
+| manager | 解析 | 安装 | 精确版本 |
+| --- | --- | --- | --- |
+| `release` | GitHub API `/releases/latest` 或指定 tag；`asset`/`tag` 模板展开 `$VERSION`/`$OS`/`$ARCH`/`$TRIPLE` | 下载 → `sums` 校验 → 原子替换（备份 `<cmd>.bak-<老版本>`） | 是 |
+| `npm` | `npm view <pkg> dist-tags.latest` / 指定版本 | `npm i -g <pkg>@<version>` | 是 |
+| `brew` | `brew info --json` | **不替换**；`upgrade` 提示 `brew upgrade`，`sync` 记 drift | 否（标 `blocked: managed`） |
+| `self` | 约定仓库 tag | 调 `P_SELF_UPDATE_CMD` 类官方更新命令 | 视工具 |
+
+**防误伤（沿用 upgrade-cli 规则，必须在 `Apply` 前判定）**：真实路径在 `Cellar/`、`/opt/homebrew`、
+`node_modules/` 下，或属主不是当前用户、目录不可写 → `Plan.Action=blocked` 并给出替代命令；不自动 sudo。
+
+## 4. 命令
+
+```bash
+skills init [--repo URL]                 # 写 ~/.config/skills/config.toml（remote + 机器名）
+skills tool adopt <cmd> [--repo R] [--manager M] [--check]
+skills tool upgrade [id...] [--version V] [--no-push] [--dry-run]
+skills tool sync [id...] [--dry-run] [--prune]
+skills tool status [--json]
+skills tool rollback <id> [--to V]
+skills sync [--only all|skills|tools]    # 默认 all；tools/ 不存在时等价于 skills
+skills self update [--check]
+```
+
+`adopt`：`command -v` → 解析真实路径 → 归类 manager → 读 `--version` → 生成 `tools/<id>.json`；能推断 repo 就填，
+推不出就让用户补 `--repo`。`--check` 只打印将生成的 JSON。
+
+## 5. 语义（必须实现成这样）
+
+**upgrade**：只升不降。`Resolve` 最新 → `Plan`；已是目标版本直接退出 0；成功后写 `tools/<id>.json`、
+`git pull --rebase --autostash` → commit（`chore(tools): bump <id> <from> -> <to>`）→ push。
+push 失败**不丢状态**：提交留在本地，写 `.skillctl/pending/<id>.json`，退出码非 0 并提示下次 `sync` 重试。
+`--no-push` 只本地提交不推。
+
+**sync**：目标是"磁盘 = lock"，**允许降级**（与 upgrade 的分界线）。逐工具 `Probe` → 版本相同跳过；
+不同则 `Apply` 到 `version` 指定值；`Verify` 失败自动回滚并报错。并发沿用 `resolveJobs`（≤9），
+下载按 sha256 存 `$SKILLS_CACHE/blobs/<sha256>` 复用。默认**不卸载** lock 之外的已装工具，`--prune` 才删
+（且只删 manifest 记录的、由本工具装过的）。
+
+**status**：表格 期望/实际/manager/动作；有 drift 退出 1，全一致 0；`--json` 供脚本消费。
+
+**rollback**：`git log -1 -- tools/<id>.json` 取上一版 → 写回 → `sync --only tools`；不做复杂历史遍历。
+
+**skills 部分完全不变**：`sync` 的 skills 分支、manifest、prune 语义、`update/add` 都不动；只加 `--only`。
+
+## 6. 提交、并发与冲突
+
+- 一工具一文件 → 两台机器升不同工具时 rebase 天然无冲突。
+- 同一工具两台机器同时升级 → rebase 冲突时**语义合并**：取版本号较高者，`artifacts` 取并集（同平台以版本高者为准），
+  并在提交信息里注明 `merged-by`。
+- 锁文件校验：`version` 必须 semver；`sha256` 必须 64 位 hex；`artifacts` 键必须 `os-arch`；不合法 fail-closed。
+- 可选：提交签名（SSH），`status` 展示 `updated_by`，不强制。
+
+## 7. 配置与环境变量
+
+```toml
+# ~/.config/skills/config.toml
+[machine]
+name = "mac-mini"
+
+[tools]
+dir = "~/.local/bin"        # 工具默认安装目录
+autopush = true             # upgrade 后自动 commit+push
+github_api = "https://api.github.com"
+mirror = ""                 # 可选：https://gh.catmak.name/https://github.com
+self_update = "daily"       # off | daily | always
+```
+
+环境变量（优先级更高，测试用）：`SKILLS_GH_API`、`SKILLS_GH_MIRROR`、`SKILLS_NO_SELF_UPDATE`、`SKILLS_CACHE`。
+
+## 8. 自更新
+
+`skills self update`：读 `yujinping/skillctl` 最新 release → 下载对应平台资产 → sha256 校验 → 原子替换自身 →
+`exec` 新进程重跑原命令。`self_update=daily` 时 `sync` 顺带检查（24h 缓存），失败只告警不阻断。
+`skills` 自己也登记在 `tools/skills.json`，与其他工具同一套账。
+
+## 9. 兼容与发布
+
+- 无 `tools/` 目录的仓库行为与 v0.3.0 完全一致（回归测试必须覆盖）。
+- `skills sync` 默认 `--only all`：有 `tools/` 才装工具；消费端旧二进制读不到新目录，不受影响。
+- 发布 `v0.4.0`；`install.sh` 与 release 流水线不变。
+
+## 10. 验收标准
+
+1. 同一仓库两份 clone：A `tool upgrade rust-anything` → push；B `tool sync` 后 `--version` 与 A 一致。
+2. 把 A 的版本调回旧值并 push → B `sync` **降级**成功且有备份/回滚路径。
+3. 篡改下载内容 → sha256 失败，安装不发生，原二进制不变。
+4. brew/npm 托管的工具 → `status` 标 `blocked/managed`，给出正确命令，`sync` 不动文件。
+5. 两台机器升不同工具 → 两次 push 无冲突；同一工具 → 语义合并可复现。
+6. `--check`/`--dry-run` 全程零写入；离线时 `sync` 用缓存可装已锁定版本。
+7. `go test ./...`、`e2e.sh`、`gofmt`、`go vet` 全绿。
