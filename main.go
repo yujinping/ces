@@ -15,6 +15,7 @@ var version = "0.3.0"
 const usageText = `skills — 技能同步（lock 入库、update 刷新、sync 部署）
 
 用法:
+  skills init   [--repo URL] [--ref REF] [--dir DIR] [--machine NAME] [--config FILE] [--force]
   skills add    <技能> [--repo URL] [--registry URL] [--ref REF] [--path DIR] [--commit SHA] [--vendor] [--existing] [--force]
   skills update [--dry-run] [--merge] [--to REF] [--migrate] [--yes] [--check] [--jobs N] [技能...]
   skills sync   [--dry-run] [--from URL] [--ref REF] [--dir DIR] [--config FILE] [--jobs N] [--no-prune] [--only all|skills|tools]
@@ -52,6 +53,8 @@ func run(args []string) int {
 	}
 	cmd, rest := args[0], args[1:]
 	switch cmd {
+	case "init":
+		return cmdInit(rest)
 	case "add":
 		return cmdAdd(rest)
 	case "update":
