@@ -14,9 +14,25 @@ const configRelPath = "config/skills/config.toml"
 
 // config 是仓库配置或用户配置的公共结构。
 type config struct {
+	Machine  machineConfig  `toml:"machine"`
 	Install  installConfig  `toml:"install"`
 	Registry registryConfig `toml:"registry"`
 	Remote   remoteConfig   `toml:"remote"`
+	Tools    toolsConfig    `toml:"tools"`
+}
+
+// machineConfig 是机器标识：tools 的 machines 过滤与 updated_by 用。
+type machineConfig struct {
+	Name string `toml:"name"`
+}
+
+// toolsConfig 是 CLI 工具同步的配置（见 docs/spec-tools.md §7）。
+type toolsConfig struct {
+	Dir        string `toml:"dir"`
+	Autopush   *bool  `toml:"autopush"`
+	GithubAPI  string `toml:"github_api"`
+	Mirror     string `toml:"mirror"`
+	SelfUpdate string `toml:"self_update"`
 }
 
 type installConfig struct {
@@ -40,6 +56,7 @@ func defaultConfig() config {
 	return config{
 		Install: installConfig{Dir: "~/.agents/skills"},
 		Remote:  remoteConfig{Ref: "main"},
+		Tools:   toolsConfig{Dir: "~/.local/bin", GithubAPI: "https://api.github.com", SelfUpdate: "off"},
 	}
 }
 
@@ -104,9 +121,31 @@ func (c *config) normalize() {
 	if c.Remote.Repo != "" && c.Remote.Ref == "" {
 		c.Remote.Ref = "main"
 	}
+	c.Machine.Name = strings.TrimSpace(c.Machine.Name)
+	c.Tools.Dir = strings.TrimSpace(c.Tools.Dir)
+	if c.Tools.Dir == "" {
+		c.Tools.Dir = "~/.local/bin"
+	}
+	c.Tools.GithubAPI = strings.TrimSpace(c.Tools.GithubAPI)
+	if c.Tools.GithubAPI == "" {
+		c.Tools.GithubAPI = "https://api.github.com"
+	}
+	c.Tools.Mirror = strings.TrimRight(strings.TrimSpace(c.Tools.Mirror), "/")
+	c.Tools.SelfUpdate = strings.TrimSpace(c.Tools.SelfUpdate)
+	if c.Tools.SelfUpdate == "" {
+		c.Tools.SelfUpdate = "off"
+	}
 }
 
 func (c *config) validate() error {
+	switch c.Tools.SelfUpdate {
+	case "off", "daily", "always":
+	default:
+		return fmt.Errorf("tools.self_update 只支持 off / daily / always，实际 %q", c.Tools.SelfUpdate)
+	}
+	if c.Tools.GithubAPI != "" && !strings.HasPrefix(c.Tools.GithubAPI, "http://") && !strings.HasPrefix(c.Tools.GithubAPI, "https://") {
+		return fmt.Errorf("tools.github_api 只支持 http(s)://，实际 %q", c.Tools.GithubAPI)
+	}
 	if c.Registry.Index != "" {
 		u := c.Registry.Index
 		if strings.Contains(u, "://") &&
@@ -137,6 +176,43 @@ func expandHome(path string) string {
 
 func (c config) installDir() string {
 	return expandHome(c.Install.Dir)
+}
+
+// toolsDir 返回 CLI 工具的默认安装目录（支持 ~ 前缀）。
+func (c config) toolsDir() string {
+	return expandHome(c.Tools.Dir)
+}
+
+// toolAutopush：upgrade 成功后是否自动 commit+push，默认开。
+func (c config) toolAutopush() bool {
+	return c.Tools.Autopush == nil || *c.Tools.Autopush
+}
+
+// ghAPI 返回 GitHub API 根地址；SKILLS_GH_API 优先（测试用）。
+func (c config) ghAPI() string {
+	if env := strings.TrimSpace(os.Getenv("SKILLS_GH_API")); env != "" {
+		return strings.TrimRight(env, "/")
+	}
+	return strings.TrimRight(c.Tools.GithubAPI, "/")
+}
+
+// ghMirror 返回下载镜像前缀；SKILLS_GH_MIRROR 优先（测试用）。
+func (c config) ghMirror() string {
+	if env := strings.TrimSpace(os.Getenv("SKILLS_GH_MIRROR")); env != "" {
+		return strings.TrimRight(env, "/")
+	}
+	return c.Tools.Mirror
+}
+
+// machineName 返回机器名；未配置时用主机名。
+func (c config) machineName() string {
+	if c.Machine.Name != "" {
+		return c.Machine.Name
+	}
+	if h, err := os.Hostname(); err == nil {
+		return h
+	}
+	return "unknown"
 }
 
 // registryIndex 返回集合站索引地址；为空表示未配置。

@@ -19,7 +19,7 @@ type syncItem struct {
 
 // cmdSync 把 lock 部署到安装目录：强制覆盖，managed 技能若是软链则换成真实目录。
 // 作者模式读本地仓库 lock；消费模式用 --from / 用户配置的 remote.repo 读远端 lock。
-func cmdSync(args []string) int {
+func cmdSyncSkills(args []string) int {
 	fs := flag.NewFlagSet("sync", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	root, jsonOut := commonFlags(fs)
@@ -27,6 +27,8 @@ func cmdSync(args []string) int {
 	ref := fs.String("ref", "", "远端 ref（默认配置值或 main）")
 	dir := fs.String("dir", "", "安装目录（默认配置 [install].dir）")
 	cfgPath := fs.String("config", "", "配置文件（默认仓库 config 或 ~/.config/skills/config.toml）")
+	only := fs.String("only", "all", "同步范围 all|skills|tools（由 cmdSync 分发）")
+	_ = only
 	dry := fs.Bool("dry-run", false, "只显示计划，不改文件")
 	prune := fs.Bool("prune", true, "清理安装目录中已不在 lock 里的技能（默认开启）")
 	noPrune := fs.Bool("no-prune", false, "关闭清理，保留 lock 之外的已装技能")

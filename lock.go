@@ -415,7 +415,7 @@ func findRoot(start string) (string, error) {
 		return "", err
 	}
 	for {
-		if isDir(filepath.Join(dir, skillLockDirName)) {
+		if isDir(filepath.Join(dir, skillLockDirName)) || isDir(filepath.Join(dir, toolsDirName)) {
 			return dir, nil
 		}
 		if isDir(filepath.Join(dir, ".git")) && isDir(filepath.Join(dir, "skills")) {
@@ -427,7 +427,7 @@ func findRoot(start string) (string, error) {
 		}
 		dir = parent
 	}
-	return "", fmt.Errorf("未找到仓库根（向上查找 %s 失败，可用 --root 指定）", skillLockDirName)
+	return "", fmt.Errorf("未找到仓库根（向上查找 %s / %s 失败，可用 --root 指定）", skillLockDirName, toolsDirName)
 }
 
 func isDir(path string) bool {
