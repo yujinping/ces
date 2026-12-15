@@ -1,6 +1,6 @@
 # 使用说明
 
-`skills` 只有三条功能命令：
+技能侧有三条功能命令，另有 `init`、`tool`、`self` 负责新机器接入与 CLI 工具同步：
 
 | 命令 | 只做什么 | 不做什么 |
 | --- | --- | --- |
@@ -55,6 +55,18 @@ skills.lock.d/
   用于 `sync` 校验 lock 与内容一致。
 - `builtin` 不 pin commit：版本跟聚合仓库的 ref 走。要冻结整体版本，给仓库打 tag。
 - 新增/删除技能就是新增/删除文件：两台机器各加一个技能不会冲突。
+
+## init
+
+```bash
+skills init --repo https://github.com/you/agents-skills.git
+skills init --repo ... --ref main --dir ~/.agents/skills --machine mac-mini --tools-dir ~/.local/bin
+skills init --repo ... --force   # 覆盖已有 ~/.config/skills/config.toml
+```
+
+- 写 `--config` > `SKILLS_CONFIG` > `~/.config/skills/config.toml`；文件已存在且没 `--force` 时退出 2。
+- 写入 `[machine] name`、`[remote] repo/ref`（给了 `--repo` 时）、以及可选的 `[install]` / `[tools]` 目录。
+- 新机器三步：`install.sh` → `skills init --repo ...` → `skills sync`。
 
 ## add
 
@@ -145,6 +157,51 @@ git add -A && git commit -m "..." && git push
 skills sync
 ```
 
+## tool（CLI 工具锁）
+
+`tools.lock.d/<id>.json` 一工具一文件，支持四种 manager：
+
+| manager | 说明 |
+| --- | --- |
+| `release` | GitHub release；`source` 用 `repo` + `tag`/`asset`/`sums` 模板（`$VERSION/$OS/$ARCH/$TRIPLE`） |
+| `npm` | 全局 npm 包；用 `npm ls -g --json` 探测、`npm view` 解析、`npm i -g <pkg>@<ver>` 安装 |
+| `brew` | 只记录与报告 drift；需要变更时标 `blocked` 并提示 `brew install/upgrade <formula>` |
+| `self` | 调 `self_update_cmd`（如 `uv self update`）；支持 `$VERSION` 展开，可精确锁定版本 |
+
+```bash
+skills tool adopt <cmd> [--repo R] [--manager M] [--check] [--json]
+skills tool status [--json]                 # 有 drift 退出 1
+skills tool sync [--dry-run] [--prune]      # 可升可降，等价于 skills sync --only tools
+skills tool upgrade [id...] [--version V] [--no-push] [--dry-run]
+skills tool rollback <id> [--to V] [--dry-run]
+```
+
+- `adopt`：`command -v` → 解析真实路径 → 按 `node_modules/` 归 npm、`Cellar/` 或 `/opt/homebrew/` 归 brew、
+  其他归 release → 读 `--version` → 生成 lock。release 会从 GitHub release 推断 `tag/asset/sums` 模板；
+  推不出时用 `--repo/--tag/--asset/--sums` 指定。`--check` 只打印 JSON 不写文件。
+- `skills tool adopt --manager self skills` 会默认填 `source.repo = yujinping/skillctl` 和
+  `self_update_cmd = "skills self update --version $VERSION"`，把 skills 自身登记进同一套账。
+- `upgrade`：只升不降；成功后写锁、`git pull --rebase --autostash`、commit、push（`--no-push` 只提交），
+  push 失败写 `.git/skillctl-pending/<id>.json`，下次 `sync` 自动重试。
+- `rollback`：沿 `tools.lock.d/<id>.json` 的 git 历史找上一版（或 `--to V`）写回，再 `sync --only tools`；
+  不做复杂历史遍历，也不自动提交。
+- `sync` 只对 `release` 懒补 `artifacts[platform]`；`.tools-manifest.json` 只记录由本工具装的 release 工具，
+  `--prune` 只删 manifest 里的。
+
+## self update
+
+```bash
+skills self update --check         # 有更新退出 1，已最新退出 0
+skills self update                 # 下载、校验、原子替换、exec 重跑
+skills self update --version 0.4.0 # 锁定版本（也支持降级）
+```
+
+- 来源固定 `yujinping/skillctl` release：资产 `skills-<os>-<arch>`，校验和取 `checksums.txt`。
+- sha256 不匹配或下载失败时原二进制不变、退出 2。
+- `[tools].self_update = off|daily|always`：`sync` 前自动检查；`daily` 用 24h 缓存
+  （`$SKILLS_CACHE/self-update.json` 或 `~/.cache/skills/self-update.json`），失败只告警不阻断；
+  `SKILLS_NO_SELF_UPDATE=1` 关闭自动检查，`--dry-run` 不触发。
+
 ## 配置
 
 作者仓库：`<repo>/config/skills/config.toml`（旧的 `config/skillctl/config.toml` 仍可读，建议移过来）。
@@ -160,6 +217,16 @@ index = "https://example.com/skills.json"
 [remote]
 repo = "https://github.com/you/agents-skills.git"
 ref  = "main"
+
+[machine]
+name = "mac-mini"          # updated_by / 语义合并用
+
+[tools]
+dir = "~/.local/bin"       # 工具默认安装目录
+autopush = true            # tool upgrade 成功后自动 commit + push
+github_api = "https://api.github.com"
+mirror = ""                # 可选下载镜像前缀
+self_update = "daily"      # off | daily | always
 ```
 
 优先级：命令行参数 > 配置文件 > 内置默认值。
@@ -190,5 +257,4 @@ ref  = "main"
 - `builtin` 不 pin commit；要可复现就给聚合仓库打 tag，消费端 `--ref`。
 - 绕过 `skills update` 直接 commit 会让 `tree_hash` 与内容不一致，`sync` 会报错。
 - 私有 HTTPS 仓库需要先配 git credential helper；skills 不会交互式要密码。
-- 没有独立的 status / verify / commit 命令；看部署计划用 `sync --dry-run`，
-  看 lock 是否需要刷新用 `update --check`。
+- 技能的 status 用 `sync --dry-run` / `update --check`；工具的 status 用 `skills tool status`。

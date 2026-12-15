@@ -1,6 +1,6 @@
 # spec：tools —— 把 CLI 版本也纳入 lock + sync
 
-状态：待实现 · 2026-12-15 · 基线 `v0.3.0` · 关联 `docs/plan-tools.md`
+状态：已实现（阶段 0–4）· 2026-12-15 · 基线 `v0.3.0` · 关联 `docs/plan-tools.md` / `docs/spec-stage4.md`
 
 ## 1. 目标与非目标
 
@@ -99,7 +99,7 @@ driver 注册表按 `manager` 取；`kind` 决定走哪张表。`ApplyOpts` 至�
 | `release` | GitHub API `/releases/latest` 或指定 tag；`asset`/`tag` 模板展开 `$VERSION`/`$OS`/`$ARCH`/`$TRIPLE` | 下载 → `sums` 校验 → 原子替换（备份 `<cmd>.bak-<老版本>`） | 是 |
 | `npm` | `npm view <pkg> dist-tags.latest` / 指定版本 | `npm i -g <pkg>@<version>` | 是 |
 | `brew` | `brew info --json` | **不替换**；`upgrade` 提示 `brew upgrade`，`sync` 记 drift | 否（标 `blocked: managed`） |
-| `self` | 约定仓库 tag | 调 `P_SELF_UPDATE_CMD` 类官方更新命令 | 视工具 |
+| `self` | 约定仓库 tag | 调 `self_update_cmd` 官方更新命令（支持 `$VERSION` 模板） | 视工具 |
 
 **防误伤（沿用 upgrade-cli 规则，必须在 `Apply` 前判定）**：真实路径在 `Cellar/`、`/opt/homebrew`、
 `node_modules/` 下，或属主不是当前用户、目录不可写 → `Plan.Action=blocked` 并给出替代命令；不自动 sudo。
@@ -134,7 +134,7 @@ push 失败**不丢状态**：提交留在本地，写 `.skillctl/pending/<id>.j
 
 **status**：表格 期望/实际/manager/动作；有 drift 退出 1，全一致 0；`--json` 供脚本消费。
 
-**rollback**：`git log -1 -- tools.lock.d/<id>.json` 取上一版 → 写回 → `sync --only tools`；不做复杂历史遍历。
+**rollback**：沿 `git log --format=%H -- tools.lock.d/<id>.json` 取上一版（或 `--to V` 指定的历史版本）→ 写回 → `sync --only tools`；不做复杂历史遍历，也不自动提交。
 
 **skills 部分完全不变**：`sync` 的 skills 分支、manifest、prune 语义、`update/add` 都不动；只加 `--only`。
 
@@ -165,9 +165,10 @@ self_update = "daily"       # off | daily | always
 
 ## 8. 自更新
 
-`skills self update`：读 `yujinping/skillctl` 最新 release → 下载对应平台资产 → sha256 校验 → 原子替换自身 →
-`exec` 新进程重跑原命令。`self_update=daily` 时 `sync` 顺带检查（24h 缓存），失败只告警不阻断。
-`skills` 自己也登记在 `tools.lock.d/skills.json`，与其他工具同一套账。
+`skills self update`：读 `yujinping/skillctl` 最新 release → 下载 `skills-<os>-<arch>` → 用 `checksums.txt`
+校验 sha256 → 原子替换自身 → `exec` 新进程重跑原命令；`--check` 只查不下载（有更新退出 1），`--version V` 锁定版本（也支持降级）。
+`self_update=daily|always` 时 `sync` 顺带检查（`daily` 24h 缓存，`SKILLS_NO_SELF_UPDATE=1` 关闭，`--dry-run` 不触发），失败只告警不阻断。
+`skills` 自己也登记在 `tools.lock.d/skills.json`（`skills tool adopt --manager self skills` 生成），与其他工具同一套账。
 
 ## 9. 兼容与发布
 

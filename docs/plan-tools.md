@@ -1,5 +1,7 @@
 # plan：tools 同步实施计划
 
+状态：阶段 0–4 已完成。阶段 4 的细化任务见 `docs/plan-stage4.md`。
+
 对应 `docs/spec-tools.md`。基线 `v0.3.0`（单包 `package main`，约 3.2k 行，无新增第三方依赖，测试用 stdlib `httptest`）。
 
 原则：**每个阶段独立可发布、行为可回归**。阶段 0 是纯重构，功能零变化；阶段 1 起才引入新行为。

@@ -10,7 +10,7 @@ import (
 
 // version 是默认版本号，须与最新 git tag 一致：go install 不经 ldflags，用的就是它；
 // make / CI 构建时再用 -ldflags -X main.version=... 覆盖。
-var version = "0.3.0"
+var version = "0.4.0"
 
 const usageText = `skills — 技能同步（lock 入库、update 刷新、sync 部署）
 
@@ -20,7 +20,7 @@ const usageText = `skills — 技能同步（lock 入库、update 刷新、sync 
   skills update [--dry-run] [--merge] [--to REF] [--migrate] [--yes] [--check] [--jobs N] [技能...]
   skills sync   [--dry-run] [--from URL] [--ref REF] [--dir DIR] [--config FILE] [--jobs N] [--no-prune] [--only all|skills|tools]
   skills tool   sync|status|upgrade|adopt|rollback [...]
-  skills self   update [--check]
+  skills self   update [--check] [--version V] [--json]
   skills version | help
 
 通用参数:
@@ -40,6 +40,8 @@ const usageText = `skills — 技能同步（lock 入库、update 刷新、sync 
   进度按实际开始顺序打到 stderr。
   tools.lock.d/ 是 CLI 工具清单（一工具一文件），skills tool sync 按它装精确版本（可升可降）；
   skills sync 默认 --only all，两边都同步（两把锁都没有时等价于只同步技能）。
+  skills self update 从 GitHub release 校验并原子替换自身；[tools].self_update=daily 时 sync 前会检查。
+  skills tool rollback <id> 沿该锁文件的 git 历史退回上一版并同步。新机器：install.sh → init → sync。
 `
 
 func main() {

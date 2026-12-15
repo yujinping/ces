@@ -91,13 +91,80 @@ skills sync
   `.skills-manifest.json` 记录）；手工放进安装目录的目录不动，`--no-prune` 可关闭；
 - 不合并、不备份。
 
+## 工具同步（tools.lock.d）
+
+CLI 工具与技能共用同一个仓库：`tools.lock.d/<id>.json` 一工具一文件，`skills sync` 把本机收敛到锁版本（可升可降）。
+
+| manager | 解析 | 安装 |
+| --- | --- | --- |
+| `release` | GitHub release（`tag`/`asset`/`sums` 模板） | 下载 → sha256 校验 → 原子替换，备份 `<cmd>.bak-<旧版本>` |
+| `npm` | `npm ls -g` / `npm view` | `npm i -g <pkg>@<version>`（不手改 `node_modules`） |
+| `brew` | `brew info --json=v2` | 不替换；标 blocked 并提示 `brew install/upgrade <formula>` |
+| `self` | 仓库 latest tag | 调 unit 里的 `self_update_cmd`（支持 `$VERSION/$OS/$ARCH/$TRIPLE` 模板） |
+
+```bash
+skills tool adopt md2x --repo yujinping/md2x   # command -v → 归类 → 读版本 → 写锁；加 --check 只打印
+skills tool status [--json]                    # 期望/实际/manager/动作；drift 退出 1
+skills tool sync [--dry-run] [--prune]         # 收敛到锁版本；等价 skills sync --only tools
+skills tool upgrade [id...] [--version V]      # 只升不降；成功后写锁 + commit + push
+skills tool rollback <id> [--to V]             # 沿该锁文件的 git 历史退回上一版并同步
+skills self update [--check] [--version V]     # 自更新：skills-<os>-<arch> + checksums.txt
+```
+
+`tools.lock.d/rust-anything.json` 示例：
+
+```json
+{
+  "kind": "tool",
+  "id": "rust-anything",
+  "manager": "release",
+  "source": {
+    "repo": "erkamyaman/rust-anything",
+    "tag": "v$VERSION",
+    "asset": "rust-anything-v$VERSION-$TRIPLE.tar.gz",
+    "sums": "SHA256SUMS"
+  },
+  "version": "6.1.0",
+  "install": { "cmd": "rust-anything" },
+  "verify": "rust-anything --version"
+}
+```
+
+skills 自身也登记在同一套账里（在技能仓库执行 `skills tool adopt --manager self skills`）：
+
+```json
+{
+  "kind": "tool",
+  "id": "skills",
+  "manager": "self",
+  "source": { "repo": "yujinping/skillctl" },
+  "version": "0.4.0",
+  "install": { "cmd": "skills" },
+  "self_update_cmd": "skills self update --version $VERSION"
+}
+```
+
+### 新机器三步接入
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/yujinping/skillctl/main/install.sh | sh
+skills init --repo https://github.com/you/agents-skills.git
+skills sync
+```
+
+`skills init` 写 `~/.config/skills/config.toml`（remote + 机器名）；已有配置默认拒绝覆盖，加 `--force`。
+`[tools].self_update = daily|always` 时，`skills sync` 前会检查并自动更新 skills 自身（`SKILLS_NO_SELF_UPDATE=1` 关闭）。
+
 ## 命令
 
 | 命令 | 作用 |
 | --- | --- |
+| `init` | 写 `~/.config/skills/config.toml`（remote + 机器名） |
 | `add` | 登记技能：集合站索引 / `--repo` / `--vendor` / `--existing` |
 | `update` | 刷新 lock：扫描 builtin、registry pin、vendor 副本；`--migrate` 把 vendor 转 registry |
 | `sync` | 按 lock 部署到安装目录并清理已移除的技能；`--from` 走远端，默认读配置 |
+| `tool` | 工具锁：`adopt` / `status` / `sync` / `upgrade` / `rollback` |
+| `self` | 自更新：`self update [--check] [--version V]` |
 
 ```bash
 skills update --dry-run      # 看计划
@@ -170,7 +237,8 @@ ref  = "main"
 
 ## 文档
 
-- [docs/usage.md](docs/usage.md)：lock、update、sync、配置与限制
+- [docs/usage.md](docs/usage.md)：lock、update、sync、工具同步、配置与限制
+- [docs/spec-tools.md](docs/spec-tools.md)：tools 同步完整 spec
 - [docs/repo-setup.md](docs/repo-setup.md)：从零搭一个技能仓库
 - [docs/registry.md](docs/registry.md)：集合站索引格式
 

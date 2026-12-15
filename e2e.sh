@@ -254,6 +254,14 @@ rm -f "$WORK/empty/skills/good/SKILL.md"
 expect 0 "$BIN" update --root "$WORK/empty"
 [ -e "$WORK/empty/skills.lock.d/good.json" ] && fail "删掉 SKILL.md 后条目未移除"
 
+say "18. skills init + sync：新机器三步接入"
+expect 0 "$BIN" init --repo "file://$REPO" --ref main --dir "$WORK/install-init" --machine e2e-mini --config "$WORK/init-config.toml"
+[ -f "$WORK/init-config.toml" ] || fail "init 未写配置"
+grep -q 'repo = "file://' "$WORK/init-config.toml" || fail "init 配置缺 repo"
+grep -q 'name = "e2e-mini"' "$WORK/init-config.toml" || fail "init 配置缺机器名"
+expect 0 "$BIN" sync --config "$WORK/init-config.toml"
+[ -f "$WORK/install-init/remote/SKILL.md" ] || fail "init 后 sync 未安装技能"
+
 if [ "$FAILED" -ne 0 ]; then
 	echo
 	echo "有失败项"
