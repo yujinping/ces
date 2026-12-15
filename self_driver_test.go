@@ -75,3 +75,39 @@ esac
 		t.Fatalf("Apply 后 Verify 应通过: %v", err)
 	}
 }
+
+func TestSelfApplyExpandsVersionTemplate(t *testing.T) {
+	logPath := filepath.Join(t.TempDir(), "upd.log")
+	t.Setenv("FAKEUPD_LOG", logPath)
+	writeFakeScript(t, "fakeupd", `
+case "$1" in
+  --version) echo "fakeupd 0.5.0" ;;
+  update) echo "$@" >> "$FAKEUPD_LOG" ;;
+esac
+`)
+	drv := &selfDriver{}
+	u := Unit{
+		Kind:          "tool",
+		ID:            "fakeupd",
+		Manager:       "self",
+		Source:        Source{Repo: "o/r"},
+		Version:       "0.6.2",
+		Install:       InstallSpec{Cmd: "fakeupd"},
+		SelfUpdateCmd: "fakeupd update --version $VERSION",
+	}
+	p, err := drv.Probe(u)
+	if err != nil {
+		t.Fatalf("Probe: %v", err)
+	}
+	pl, err := drv.Plan(u, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := drv.Apply(u, pl, ApplyOpts{}); err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	logged, _ := os.ReadFile(logPath)
+	if !strings.Contains(string(logged), "update --version 0.6.2") {
+		t.Fatalf("$VERSION 应展开为目标版本，日志: %q", logged)
+	}
+}

@@ -102,8 +102,19 @@ func cmdToolAdopt(args []string) int {
 		if repo == "" {
 			repo = inferRepoFromOutput(real)
 		}
+		// skills 登记自身：仓库与官方自更新命令有确定默认值，闭环不需要手写参数。
+		if cmdName == "skills" {
+			if repo == "" {
+				repo = selfUpdateRepo
+			}
+			if strings.TrimSpace(*selfUpdateCmd) == "" {
+				u.SelfUpdateCmd = "skills self update --version $VERSION"
+			}
+		}
 		u.Source.Repo = repo
-		u.SelfUpdateCmd = strings.TrimSpace(*selfUpdateCmd)
+		if cmd := strings.TrimSpace(*selfUpdateCmd); cmd != "" {
+			u.SelfUpdateCmd = cmd
+		}
 		if u.SelfUpdateCmd == "" {
 			return fail(fmt.Errorf("manager=self 需要 --self-update-cmd（如 %q）", cmdName+" self update"))
 		}

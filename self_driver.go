@@ -93,7 +93,9 @@ func (d *selfDriver) Apply(u Unit, pl Plan, opt ApplyOpts) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "sh", "-c", u.SelfUpdateCmd)
+	// 支持 $VERSION/$OS/$ARCH/$TRIPLE 模板，使锁能精确指定更新到的版本。
+	line := expandTemplate(u.SelfUpdateCmd, templateVars(u.Version, currentPlatform()))
+	cmd := exec.CommandContext(ctx, "sh", "-c", line)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("%s: 自更新命令失败 %v: %s", u.ID, err, strings.TrimSpace(string(out)))
