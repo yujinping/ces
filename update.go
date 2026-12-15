@@ -14,7 +14,7 @@ import (
 
 var errUpdateCancelled = errors.New("已取消")
 
-// cmdUpdate 刷新 skills.lock.json：重建 builtin 条目、更新 registry pin、更新 vendor 仓库副本。
+// cmdUpdate 刷新 skills.lock.d/：重建 builtin 条目、更新 registry pin、更新 vendor 仓库副本。
 // 它不碰安装目录；部署由 sync 负责。
 func cmdUpdate(args []string) int {
 	fs := flag.NewFlagSet("update", flag.ContinueOnError)
@@ -85,7 +85,7 @@ func cmdUpdate(args []string) int {
 		} else {
 			fmt.Println("lock 中没有登记任何技能")
 			if wrote {
-				fmt.Printf("lock 已更新，记得提交并推送：git add %s skills/ && git commit -m \"更新技能\" && git push\n", lockFileName)
+				fmt.Printf("lock 已更新，记得提交并推送：git add %s skills/ && git commit -m \"更新技能\" && git push\n", skillLockDirName)
 			}
 		}
 		if *check && changed {
@@ -191,7 +191,7 @@ func cmdUpdate(args []string) int {
 		}
 	} else if !failed {
 		if changed {
-			fmt.Printf("lock 已更新，记得提交并推送：git add %s skills/ && git commit -m \"更新技能\" && git push\n", lockFileName)
+			fmt.Printf("lock 已更新，记得提交并推送：git add %s skills/ && git commit -m \"更新技能\" && git push\n", skillLockDirName)
 		} else {
 			fmt.Println("lock 没有变化")
 		}

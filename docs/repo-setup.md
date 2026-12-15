@@ -1,13 +1,13 @@
 # 从零搭一个技能仓库
 
-目标：一个私有 git 仓库装 `skills.lock.json` + 自建技能；第三方技能由 registry 从官方仓库直拉。
+目标：一个私有 git 仓库装 `skills.lock.d/` + 自建技能；第三方技能由 registry 从官方仓库直拉。
 作者改 lock 后用 git 提交推送；其他机器 `skills sync`。
 
 ## 仓库结构
 
 ```
 my-skills/
-├── skills.lock.json              # 唯一清单，随仓库入库
+├── skills.lock.d/                # 唯一清单：一技能一文件，随仓库入库
 ├── config/skills/config.toml     # 可选：安装目录、集合站索引
 └── skills/
     ├── my-skill/                 # 自建技能（builtin）
@@ -78,7 +78,7 @@ EOF
 
 ```bash
 skills update                 # registry pin + builtin hash + vendor 副本
-git diff                      # 审阅 skills.lock.json 与 skills/
+git diff                      # 审阅 skills.lock.d/ 与 skills/
 git add -A
 git commit -m "chore(skills): 更新技能"
 git push
@@ -132,7 +132,7 @@ skills sync
 
 ## 检查清单
 
-- [ ] `skills.lock.json` 已入库，且由 `skills update` 维护；
+- [ ] `skills.lock.d/` 已入库，且由 `skills update` 维护；
 - [ ] `skills/<name>/SKILL.md` 的 `name` 与目录名一致；
 - [ ] 第三方技能没有不必要的仓库副本（需要定制才用 `--vendor`）；
 - [ ] `config/skills/config.toml` 已入库（如果用了非默认安装目录或集合站索引）；

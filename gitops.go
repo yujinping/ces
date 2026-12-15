@@ -310,6 +310,24 @@ func (g *gitRunner) show(repo, commit, subPath string) ([]byte, error) {
 	return []byte(out), nil
 }
 
+// listDir 列出 commit 下某个目录里的文件（repo 内相对路径，已排序）。
+func (g *gitRunner) listDir(repo, commit, dirPath string) ([]string, error) {
+	mu := g.repoLock(repo)
+	mu.Lock()
+	defer mu.Unlock()
+	mdir, err := g.syncLocked(repo)
+	if err != nil {
+		return nil, err
+	}
+	out, err := runGit(mdir, "ls-tree", "-r", "--name-only", commit, "--", dirPath)
+	if err != nil {
+		return nil, fmt.Errorf("列出 %s@%s:%s 失败: %v", repo, shortSHA(commit), dirPath, err)
+	}
+	lines := nonEmptyLines(out)
+	sort.Strings(lines)
+	return lines, nil
+}
+
 // revCount 返回 from..to 之间的提交数。
 func (g *gitRunner) revCount(repo, from, to, subPath string) (int, error) {
 	mu := g.repoLock(repo)

@@ -4,7 +4,6 @@ import (
 	"archive/tar"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"io"
 	"io/fs"
@@ -16,8 +15,9 @@ import (
 )
 
 const (
-	lockFileName = "skills.lock.json"
-	lockVersion  = 2
+	// skillLockDirName 是仓库里存放技能锁的目录：一技能一文件 <name>.json。
+	skillLockDirName = "skills.lock.d"
+	lockVersion      = 2
 )
 
 var nameRe = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)*$`)
@@ -47,73 +47,53 @@ type Lock struct {
 	Skills  []Entry `json:"skills"`
 }
 
-func loadLock(path string) (*Lock, error) {
-	b, err := os.ReadFile(path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return &Lock{Version: lockVersion}, nil
-		}
-		return nil, err
-	}
-	return parseLock(b, path)
-}
-
-func parseLock(b []byte, path string) (*Lock, error) {
-	var l Lock
-	if err := json.Unmarshal(b, &l); err != nil {
-		return nil, fmt.Errorf("解析 %s 失败: %w", path, err)
-	}
-	if l.Version == 0 {
-		l.Version = lockVersion
-	}
-	if l.Version > lockVersion {
-		return nil, fmt.Errorf("%s: lock 版本 %d 高于本程序支持的 %d，请升级 skills", path, l.Version, lockVersion)
-	}
-	if err := l.validate(); err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
-	}
-	return &l, nil
-}
-
 func (l *Lock) validate() error {
 	seen := map[string]bool{}
 	for _, e := range l.Skills {
-		if e.Name == "" {
-			return fmt.Errorf("存在空技能名")
-		}
-		if !nameRe.MatchString(e.Name) {
-			return fmt.Errorf("技能名 %q 不合法（只允许小写字母、数字、连字符）", e.Name)
+		if err := validateEntry(e); err != nil {
+			return err
 		}
 		if seen[e.Name] {
 			return fmt.Errorf("技能 %q 重复", e.Name)
 		}
 		seen[e.Name] = true
-		switch e.Source {
-		case "", "vendor", "registry", "builtin":
-		default:
-			return fmt.Errorf("%s: source %q 不合法（vendor / registry / builtin）", e.Name, e.Source)
+	}
+	return nil
+}
+
+// validateEntry 校验单个技能条目。
+func validateEntry(e Entry) error {
+	if e.Name == "" {
+		return fmt.Errorf("存在空技能名")
+	}
+	if !nameRe.MatchString(e.Name) {
+		return fmt.Errorf("技能名 %q 不合法（只允许小写字母、数字、连字符）", e.Name)
+	}
+	switch e.Source {
+	case "", "vendor", "registry", "builtin":
+	default:
+		return fmt.Errorf("%s: source %q 不合法（vendor / registry / builtin）", e.Name, e.Source)
+	}
+	if e.Path == "" {
+		return fmt.Errorf("%s: path 为空", e.Name)
+	}
+	if e.TreeHash == "" {
+		return fmt.Errorf("%s: tree_hash 为空", e.Name)
+	}
+	if e.builtin() {
+		if e.Repo != "" || e.Ref != "" || e.Commit != "" {
+			return fmt.Errorf("%s: builtin 条目不应带 repo/ref/commit", e.Name)
 		}
-		if e.Path == "" {
-			return fmt.Errorf("%s: path 为空", e.Name)
-		}
-		if e.TreeHash == "" {
-			return fmt.Errorf("%s: tree_hash 为空", e.Name)
-		}
-		if e.builtin() {
-			if e.Repo != "" || e.Ref != "" || e.Commit != "" {
-				return fmt.Errorf("%s: builtin 条目不应带 repo/ref/commit", e.Name)
-			}
-			continue
-		}
-		if e.Repo == "" {
-			return fmt.Errorf("%s: repo 为空", e.Name)
-		}
-		if e.Ref == "" {
-			return fmt.Errorf("%s: ref 为空", e.Name)
-		}
-		if !isHex40(e.Commit) {
-			return fmt.Errorf("%s: commit %q 不是完整 40 位 SHA", e.Name, e.Commit)
-		}
+		return nil
+	}
+	if e.Repo == "" {
+		return fmt.Errorf("%s: repo 为空", e.Name)
+	}
+	if e.Ref == "" {
+		return fmt.Errorf("%s: ref 为空", e.Name)
+	}
+	if !isHex40(e.Commit) {
+		return fmt.Errorf("%s: commit %q 不是完整 40 位 SHA", e.Name, e.Commit)
 	}
 	return nil
 }
@@ -146,34 +126,6 @@ func (l *Lock) remove(name string) bool {
 		l.Skills = kept
 	}
 	return removed
-}
-
-// save 原子写回 lock，条目按名字排序。
-func (l *Lock) save(path string) error {
-	l.Version = lockVersion
-	l.sort()
-	b, err := json.MarshalIndent(l, "", "  ")
-	if err != nil {
-		return err
-	}
-	b = append(b, '\n')
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".skills-lock-*")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	defer os.Remove(tmpName)
-	if _, err := tmp.Write(b); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Chmod(tmpName, 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmpName, path)
 }
 
 // treeState 是目录内容的确定性摘要。
@@ -463,7 +415,7 @@ func findRoot(start string) (string, error) {
 		return "", err
 	}
 	for {
-		if isFile(filepath.Join(dir, lockFileName)) {
+		if isDir(filepath.Join(dir, skillLockDirName)) {
 			return dir, nil
 		}
 		if isDir(filepath.Join(dir, ".git")) && isDir(filepath.Join(dir, "skills")) {
@@ -475,7 +427,7 @@ func findRoot(start string) (string, error) {
 		}
 		dir = parent
 	}
-	return "", fmt.Errorf("未找到仓库根（向上查找 %s 失败，可用 --root 指定）", lockFileName)
+	return "", fmt.Errorf("未找到仓库根（向上查找 %s 失败，可用 --root 指定）", skillLockDirName)
 }
 
 func isDir(path string) bool {

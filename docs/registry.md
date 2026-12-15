@@ -72,7 +72,7 @@ skills update --check  # CI：有变化退出 1
 - **vendor**：仓库里保存的上游副本，由 `skills add --vendor` 创建；
   想改成 registry 用 `skills update --migrate`（删除仓库副本，保留上游 pin）。
 
-全部迁到 registry 后，仓库里只剩 `skills.lock.json` + 自建 `skills/`；
+全部迁到 registry 后，仓库里只剩 `skills.lock.d/` + 自建 `skills/`；
 消费端 `skills sync` 时：
 
 - registry 条目 → 官方仓库；

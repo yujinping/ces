@@ -24,17 +24,17 @@
 
 - `go test ./...`、`e2e.sh`、`gofmt -l`、`go vet` 全绿。
 - `skills sync --dry-run` 的输出与改动前逐字节一致（e2e 里加 golden 断言）。
-- `skills.lock.json` 无任何格式变化。
+- `skills.lock.d/` 无任何格式变化。
 
 ---
 
-## 阶段 1：`tools/` 锁 + `release` driver + `tool sync/status`
+## 阶段 1：`tools.lock.d/` 锁 + `release` driver + `tool sync/status`
 
 目标：能按锁把工具装到精确版本（可升可降），只支持 GitHub Release。
 
 **改动**
 
-- `unit.go`：`tools/` 目录读写；`artifacts[platform]` 懒填充（缺键时由 Resolve 生成，`sync` 只读不写）。
+- `unit.go`：`tools.lock.d/` 目录读写；`artifacts[platform]` 懒填充（缺键时由 Resolve 生成，`sync` 只读不写）。
 - 新增 `platform.go`：`runtime.GOOS/GOARCH` → `darwin-amd64` 等键；模板变量 `$VERSION/$OS/$ARCH/$TRIPLE`。
 - 新增 `release_driver.go`：
   - `Resolve`：`GET {api}/repos/<repo>/releases/latest`（或 tag）→ 选资产（模板）→ 读 `sums` → 取 sha256。
@@ -43,7 +43,7 @@
   - 支持 `.tar.gz` / `.zip` / 裸二进制三种资产（借鉴 upgrade-cli 的 `P_ASSET_TYPE`）。
 - 新增 `tool_sync.go`：`cmdToolSync`；`cmdSync` 增加 `--only all|skills|tools`，默认 `all`。
 - 新增 `tool_status.go`：读锁 + `Probe`，输出表格/`--json`；drift 退出 1。
-- `manifest` 扩展或新增 `tools/.tools-manifest.json`：记录本机装过的工具，供 `--prune` 安全删除（默认不删）。
+- 安装目录新增 `.tools-manifest.json`（与 `.skills-manifest.json` 同款）：记录本机装过的工具，供 `--prune` 安全删除（默认不删）。
 - 测试：`httptest` 假 GitHub（release JSON + 资产 + sums），覆盖 正常安装/降级/校验失败/资产缺失/缓存命中。
 
 **验收（沙箱，不碰真机）**
@@ -61,7 +61,7 @@
 
 **改动**
 
-- 新增 `tool_upgrade.go`：`Resolve(latest)` → `Plan`（只升不降）→ `Apply` → `Verify` → 写 `tools/<id>.json`
+- 新增 `tool_upgrade.go`：`Resolve(latest)` → `Plan`（只升不降）→ `Apply` → `Verify` → 写 `tools.lock.d/<id>.json`
   → `git pull --rebase --autostash` → commit → push。`--no-push` 只提交。
 - `gitops.go` 扩展：`commitPaths(dir, paths, msg)`、`pullRebase`、`push`（复用 `gitCommitAll` 的内部逻辑，
   但只 stage 目标文件，避免把用户工作区其它改动带进提交）。
@@ -94,7 +94,7 @@
 
 **验收**
 
-- 本机 `ocr`（npm 全局）→ `adopt` 生成 `tools/ocr.json`，`status` 显示 managed 与落后版本，`sync` 不动文件。
+- 本机 `ocr`（npm 全局）→ `adopt` 生成 `tools.lock.d/ocr.json`，`status` 显示 managed 与落后版本，`sync` 不动文件。
 - `md2x`/`cdx`/`rust-anything` 三个 `adopt --check` 输出与手写 JSON 等价。
 
 ---
@@ -106,7 +106,7 @@
 - 新增 `self_update.go`：GitHub release 取 `skills-<os>-<arch>` → sha256 → 原子替换自身 → `exec` 重跑；
   `self_update=daily` 在 `sync` 前检查（24h 缓存，`SKILLS_NO_SELF_UPDATE=1` 关闭）。
 - 新增 `tool_rollback.go`：取该文件上一版提交 → 写回 → `sync --only tools`。
-- `tools/skills.json` 登记自身，形成闭环。
+- `tools.lock.d/skills.json` 登记自身，形成闭环。
 - 文档：README 增「工具同步」一节；`docs/usage.md` 加命令说明；`docs/spec-tools.md` 状态改「已实现」。
 - 发布 `v0.4.0`；CI 加 `gofmt -l`、`go vet`、`e2e.sh`。
 
@@ -142,4 +142,4 @@
 1. `docs/spec-tools.md` §10 的 7 条验收全部有自动化或可复现的手工步骤。
 2. `go test ./...`、`e2e.sh`、`gofmt -l`、`go vet` 全绿。
 3. 至少三个真实工具（md2x/cdx/rust-anything）完成「A 机升级 → push → B 机 sync」闭环。
-4. 旧仓库（无 `tools/`）行为零变化。
+4. 旧仓库（无 `tools.lock.d/`）行为零变化。

@@ -126,11 +126,7 @@ func cmdSync(args []string) int {
 			return fail(lerr)
 		}
 		remoteCommit = sha
-		b, serr := g.show(repo, sha, lockFileName)
-		if serr != nil {
-			return fail(serr)
-		}
-		lock, perr := parseLock(b, repo+"@"+refVal+":"+lockFileName)
+		lock, perr := loadRemoteSkillLock(g, repo, sha, refVal)
 		if perr != nil {
 			return fail(perr)
 		}

@@ -21,10 +21,10 @@ const usageText = `skills — 技能同步（lock 入库、update 刷新、sync 
   skills version | help
 
 通用参数:
-  --root DIR  仓库根（默认从当前目录向上查找 skills.lock.json 或 .git + skills/）
+  --root DIR  仓库根（默认从当前目录向上查找 skills.lock.d/ 或 .git + skills/）
 
 说明:
-  skills.lock.json 是唯一清单：registry 从官方仓库拉，builtin 是仓库里的 skills/<name>，
+  skills.lock.d/ 是唯一清单（一技能一文件）：registry 从官方仓库拉，builtin 是仓库里的 skills/<name>，
   vendor 是仓库里的副本。update 只刷新 lock 与 vendor 副本，不碰安装目录；
   sync 只把 lock 强制部署到安装目录，遇到软链会删除软链并写入真实目录。
   sync 默认清理“上次装过、但已不在 lock 里”的技能（靠安装目录的 .skills-manifest.json

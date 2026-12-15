@@ -18,6 +18,13 @@ say() { printf '\n== %s\n' "$*"; }
 fail() { printf 'FAIL: %s\n' "$*"; FAILED=1; }
 ok() { printf 'ok: %s\n' "$*"; }
 
+hash_dir() {
+	(cd "$1" && find . -type f | LC_ALL=C sort | while read -r f; do
+		printf '%s\n' "$f"
+		hash_file "$f"
+	done) | (if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi) | awk '{ print $1 }'
+}
+
 hash_file() {
 	if command -v sha256sum >/dev/null 2>&1; then
 		sha256sum "$1" | awk '{ print $1 }'
@@ -74,7 +81,7 @@ cat >"$REPO/config/skills/config.toml" <<EOF
 index = "file://$WORK/index.json"
 EOF
 expect 0 "$BIN" add remote --root "$REPO"
-grep -q '"source": "registry"' "$REPO/skills.lock.json" || fail "lock 未标记 registry"
+grep -q '"source": "registry"' "$REPO/skills.lock.d/remote.json" || fail "lock 未标记 registry"
 [ -e "$REPO/skills/remote" ] && fail "add 不应在仓库里存副本"
 [ -e "$WORK/install1/remote" ] && fail "add 不应安装"
 
@@ -87,19 +94,19 @@ grep -q r1 "$WORK/install1/remote/SKILL.md" || fail "安装内容不对"
 say "3. update 自动登记 builtin，sync 安装"
 skill "$REPO" local "local skill"
 expect 0 "$BIN" update --root "$REPO"
-grep -q '"source": "builtin"' "$REPO/skills.lock.json" || fail "update 未登记 builtin"
+grep -q '"source": "builtin"' "$REPO/skills.lock.d/local.json" || fail "update 未登记 builtin"
 expect 0 "$BIN" sync --root "$REPO" --dir "$WORK/install1"
 [ -f "$WORK/install1/local/SKILL.md" ] || fail "sync 未安装 builtin"
 
 say "4. update --check 有变化退出 1，--dry-run 不写文件"
 skill "$REPO" another "another skill"
-BEFORE=$(hash_file "$REPO/skills.lock.json")
+BEFORE=$(hash_dir "$REPO/skills.lock.d")
 expect 1 "$BIN" update --root "$REPO" --check
-[ "$BEFORE" = "$(hash_file "$REPO/skills.lock.json")" ] || fail "--check 修改了 lock"
+[ "$BEFORE" = "$(hash_dir "$REPO/skills.lock.d")" ] || fail "--check 修改了 lock"
 expect 0 "$BIN" update --root "$REPO" --dry-run
-[ "$BEFORE" = "$(hash_file "$REPO/skills.lock.json")" ] || fail "--dry-run 修改了 lock"
+[ "$BEFORE" = "$(hash_dir "$REPO/skills.lock.d")" ] || fail "--dry-run 修改了 lock"
 expect 0 "$BIN" update --root "$REPO"
-grep -q '"name": "another"' "$REPO/skills.lock.json" || fail "update 未登记 another"
+[ -f "$REPO/skills.lock.d/another.json" ] || fail "update 未登记 another"
 
 say "5. vendor add + migrate：删除仓库副本，转 registry"
 skill "$UP/vendor" vendor "vendor skill" v1
@@ -111,8 +118,8 @@ expect 2 sh -c "'$BIN' update --root '$REPO' --migrate </dev/null"
 [ -d "$REPO/skills/vendor" ] || fail "未确认时不应迁移"
 expect 0 "$BIN" update --root "$REPO" --migrate --yes
 [ -e "$REPO/skills/vendor" ] && fail "migrate 后仓库副本应删除"
-grep -q '"name": "vendor"' "$REPO/skills.lock.json" || fail "migrate 删掉了 lock 条目"
-grep -q '"source": "registry"' "$REPO/skills.lock.json" || fail "migrate 未标 registry"
+[ -f "$REPO/skills.lock.d/vendor.json" ] || fail "migrate 删掉了 lock 条目"
+grep -q '"source": "registry"' "$REPO/skills.lock.d/vendor.json" || fail "migrate 未标 registry"
 expect 0 "$BIN" sync --root "$REPO" --dir "$WORK/install1"
 [ -f "$WORK/install1/vendor/SKILL.md" ] || fail "migrate 后 sync 未安装 vendor"
 
@@ -188,7 +195,7 @@ expect 0 "$BIN" sync --root "$REPO" --dir "$WORK/install-prune"
 [ -f "$WORK/install-prune/.skills-manifest.json" ] || fail "未写入安装记录"
 rm -rf "$REPO/skills/another"
 expect 0 "$BIN" update --root "$REPO"
-grep -q '"name": "another"' "$REPO/skills.lock.json" && fail "another 未从 lock 移除"
+[ -e "$REPO/skills.lock.d/another.json" ] && fail "another 未从 lock 移除"
 expect 0 "$BIN" sync --root "$REPO" --dir "$WORK/install-prune"
 [ -e "$WORK/install-prune/another" ] && fail "默认未清理 another"
 [ -f "$WORK/install-prune/remote/SKILL.md" ] || fail "清理误删 lock 内技能"
@@ -202,7 +209,7 @@ expect 0 "$BIN" sync --root "$REPO" --dir "$WORK/install-noprune"
 [ -d "$WORK/install-noprune/local" ] || fail "初始未安装 local"
 rm -rf "$REPO/skills/local"
 expect 0 "$BIN" update --root "$REPO"
-grep -q '"name": "local"' "$REPO/skills.lock.json" && fail "local 未从 lock 移除"
+[ -e "$REPO/skills.lock.d/local.json" ] && fail "local 未从 lock 移除"
 expect 0 "$BIN" sync --root "$REPO" --dir "$WORK/install-noprune" --no-prune
 [ -d "$WORK/install-noprune/local" ] || fail "--no-prune 仍然删除了 local"
 
@@ -223,11 +230,11 @@ description: solo
 v
 SKILL
 expect 0 "$BIN" update --root "$WORK/last"
-grep -q '"name": "solo"' "$WORK/last/skills.lock.json" || fail "solo 未登记"
+[ -f "$WORK/last/skills.lock.d/solo.json" ] || fail "solo 未登记"
 rm -rf "$WORK/last/skills/solo"
 expect 0 "$BIN" update --root "$WORK/last"
-grep -q '"name": "solo"' "$WORK/last/skills.lock.json" && fail "最后一个条目未从 lock 移除"
-[ -f "$WORK/last/skills.lock.json" ] || fail "lock 文件被删除"
+[ -e "$WORK/last/skills.lock.d/solo.json" ] && fail "最后一个条目未从 lock 移除"
+[ -d "$WORK/last/skills.lock.d" ] || fail "lock 目录不应删除"
 
 say "17. 空目录与无效 SKILL.md 不登记"
 mkdir -p "$WORK/empty/skills/good" "$WORK/empty/skills/hollow"
@@ -241,11 +248,11 @@ v
 SKILL
 : >"$WORK/empty/skills/hollow/SKILL.md"
 expect 0 "$BIN" update --root "$WORK/empty"
-grep -q '"name": "good"' "$WORK/empty/skills.lock.json" || fail "有效技能未登记"
-grep -q '"name": "hollow"' "$WORK/empty/skills.lock.json" && fail "空的 SKILL.md 被登记"
+[ -f "$WORK/empty/skills.lock.d/good.json" ] || fail "有效技能未登记"
+[ -e "$WORK/empty/skills.lock.d/hollow.json" ] && fail "空的 SKILL.md 被登记"
 rm -f "$WORK/empty/skills/good/SKILL.md"
 expect 0 "$BIN" update --root "$WORK/empty"
-grep -q '"name": "good"' "$WORK/empty/skills.lock.json" && fail "删掉 SKILL.md 后条目未移除"
+[ -e "$WORK/empty/skills.lock.d/good.json" ] && fail "删掉 SKILL.md 后条目未移除"
 
 if [ "$FAILED" -ne 0 ]; then
 	echo

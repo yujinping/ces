@@ -1,6 +1,6 @@
 # skills
 
-把技能当**可锁定的清单**来管理：`skills.lock.json` 记录每个技能的来源与版本，
+把技能当**可锁定的清单**来管理：`skills.lock.d/<name>.json` 记录每个技能的来源与版本，
 作者机器改 lock 后自己用 git 提交推送；其他机器 `sync` 从仓库/官方源强制部署到安装目录。
 skills 不再承担 commit / push / rebase，git 的事归 git。
 
@@ -14,7 +14,7 @@ skills 不再承担 commit / push / rebase，git 的事归 git。
 | `builtin` | `"builtin"` | 本仓库 `skills/<name>` | `skills update` 刷新 hash |
 | `vendor` | 省略 / `"vendor"` | 本仓库 `skills/<name>`（上游副本） | `skills update` 更新副本 |
 
-`skills.lock.json` 是唯一清单；`skills sync` 只按它部署，不扫描、不猜测。
+`skills.lock.d/` 是唯一清单（一技能一文件）；`skills sync` 只按它部署，不扫描、不猜测。
 
 ## 安装
 
@@ -84,7 +84,7 @@ skills sync
 
 `sync` 会：
 
-- 从远端 `ref` 读 `skills.lock.json`，按 lock 拉取；
+- 从远端 `ref` 读 `skills.lock.d/`，按 lock 拉取；
 - `builtin` / `vendor` 从同一个远端快照取，`registry` 从官方仓库取；
 - **强制覆盖**安装目录：被管控的技能如果是软链，删除软链，写真实目录；
 - **默认清理**：删除“上次由 `sync` 装过、但已不在 lock 里”的技能（靠安装目录的

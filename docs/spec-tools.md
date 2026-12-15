@@ -10,17 +10,17 @@
 2. 一个工具一个 JSON 文件，多机并发改不同工具时 git 不冲突。
 3. 新增一个工具（实例）**不写代码**；新增一种来源/管理器只加一个 driver。
 4. 单二进制、一次配置、自更新；新机器 `install.sh` + `skills init` + `skills sync` 三步到位。
-5. 技能同步行为不变：`skills.lock.json` 仍是技能的唯一清单，`config.toml` 仍是"装到哪、怎么启用"。
+5. 技能同步行为不变：`skills.lock.d/<name>.json`（一技能一文件）仍是技能的唯一清单，`config.toml` 仍是"装到哪、怎么启用"。
 
 **非目标（本版明确不做）**
 
 - 不接管 dotfiles / launchd / 系统配置。未来若做，作为新 `kind` 的 driver 加，不改核心。
 - 不替代 brew / npm：托管型工具只记录版本、报告 drift，不手改安装目录。
-- 不改 `skills.lock.json` 的 schema（含 `docs/design-v2.md` 那份未入库的 lock v2 草案；它与本 spec 正交，**不要顺手合并**）。
+- 不改 skill 的 lock 语义（`skills.lock.d/` 一技能一文件已经就位；`docs/design-v2.md` 那份未入库草案与本 spec 正交，**不要顺手合并**）。
 
 ## 2. Unit 信封
 
-一切被同步的对象都归一成 `Unit`。工具写在 `tools/<id>.json`（一工具一文件，键名与 `id` 一致）。
+一切被同步的对象都归一成 `Unit`。工具写在 `tools.lock.d/<id>.json`（一工具一文件，键名与 `id` 一致；仓库里的 `tools/` 留给用户自己放东西）。
 
 ```json
 {
@@ -113,16 +113,16 @@ skills tool upgrade [id...] [--version V] [--no-push] [--dry-run]
 skills tool sync [id...] [--dry-run] [--prune]
 skills tool status [--json]
 skills tool rollback <id> [--to V]
-skills sync [--only all|skills|tools]    # 默认 all；tools/ 不存在时等价于 skills
+skills sync [--only all|skills|tools]    # 默认 all；tools.lock.d/ 不存在时等价于 skills
 skills self update [--check]
 ```
 
-`adopt`：`command -v` → 解析真实路径 → 归类 manager → 读 `--version` → 生成 `tools/<id>.json`；能推断 repo 就填，
+`adopt`：`command -v` → 解析真实路径 → 归类 manager → 读 `--version` → 生成 `tools.lock.d/<id>.json`；能推断 repo 就填，
 推不出就让用户补 `--repo`。`--check` 只打印将生成的 JSON。
 
 ## 5. 语义（必须实现成这样）
 
-**upgrade**：只升不降。`Resolve` 最新 → `Plan`；已是目标版本直接退出 0；成功后写 `tools/<id>.json`、
+**upgrade**：只升不降。`Resolve` 最新 → `Plan`；已是目标版本直接退出 0；成功后写 `tools.lock.d/<id>.json`、
 `git pull --rebase --autostash` → commit（`chore(tools): bump <id> <from> -> <to>`）→ push。
 push 失败**不丢状态**：提交留在本地，写 `.skillctl/pending/<id>.json`，退出码非 0 并提示下次 `sync` 重试。
 `--no-push` 只本地提交不推。
@@ -134,7 +134,7 @@ push 失败**不丢状态**：提交留在本地，写 `.skillctl/pending/<id>.j
 
 **status**：表格 期望/实际/manager/动作；有 drift 退出 1，全一致 0；`--json` 供脚本消费。
 
-**rollback**：`git log -1 -- tools/<id>.json` 取上一版 → 写回 → `sync --only tools`；不做复杂历史遍历。
+**rollback**：`git log -1 -- tools.lock.d/<id>.json` 取上一版 → 写回 → `sync --only tools`；不做复杂历史遍历。
 
 **skills 部分完全不变**：`sync` 的 skills 分支、manifest、prune 语义、`update/add` 都不动；只加 `--only`。
 
@@ -167,12 +167,12 @@ self_update = "daily"       # off | daily | always
 
 `skills self update`：读 `yujinping/skillctl` 最新 release → 下载对应平台资产 → sha256 校验 → 原子替换自身 →
 `exec` 新进程重跑原命令。`self_update=daily` 时 `sync` 顺带检查（24h 缓存），失败只告警不阻断。
-`skills` 自己也登记在 `tools/skills.json`，与其他工具同一套账。
+`skills` 自己也登记在 `tools.lock.d/skills.json`，与其他工具同一套账。
 
 ## 9. 兼容与发布
 
-- 无 `tools/` 目录的仓库行为与 v0.3.0 完全一致（回归测试必须覆盖）。
-- `skills sync` 默认 `--only all`：有 `tools/` 才装工具；消费端旧二进制读不到新目录，不受影响。
+- 无 `tools.lock.d/` 目录的仓库行为与 v0.3.0 完全一致（回归测试必须覆盖）。
+- `skills sync` 默认 `--only all`：有 `tools.lock.d/` 才装工具，没有就短路等价于 skills。
 - 发布 `v0.4.0`；`install.sh` 与 release 流水线不变。
 
 ## 10. 验收标准

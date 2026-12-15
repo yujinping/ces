@@ -41,7 +41,7 @@ func TestUnitRoundTrip(t *testing.T) {
 	if len(got) != 1 || got[0].ID != u.ID || got[0].Version != u.Version {
 		t.Fatalf("round trip 不一致: %+v", got)
 	}
-	if _, statErr := os.Stat(filepath.Join(root, "tools", "rust-anything.json")); statErr != nil {
+	if _, statErr := os.Stat(filepath.Join(root, toolsDirName, "rust-anything.json")); statErr != nil {
 		t.Fatalf("tools/<id>.json 未落盘: %v", statErr)
 	}
 }
@@ -58,11 +58,11 @@ func TestLoadToolsDirMissing(t *testing.T) {
 
 func TestLoadToolsDirRejectsIDMismatch(t *testing.T) {
 	root := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(root, "tools"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(root, toolsDirName), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	body := `{"kind":"tool","id":"other","manager":"release","version":"1.0.0","install":{"cmd":"x"}}`
-	if err := os.WriteFile(filepath.Join(root, "tools", "mine.json"), []byte(body), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, toolsDirName, "mine.json"), []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := loadToolsDir(root); err == nil {

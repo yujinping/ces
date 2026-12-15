@@ -13,12 +13,11 @@ import (
 )
 
 type app struct {
-	root     string
-	lock     *Lock
-	lockPath string
-	git      *gitRunner
-	tempMu   sync.Mutex
-	temps    []string
+	root   string
+	lock   *Lock
+	git    *gitRunner
+	tempMu sync.Mutex
+	temps  []string
 }
 
 func newApp(rootFlag string) (*app, error) {
@@ -34,8 +33,7 @@ func newApp(rootFlag string) (*app, error) {
 	if err != nil {
 		return nil, err
 	}
-	lockPath := filepath.Join(root, lockFileName)
-	lock, err := loadLock(lockPath)
+	lock, err := loadSkillLock(root)
 	if err != nil {
 		return nil, err
 	}
@@ -43,7 +41,7 @@ func newApp(rootFlag string) (*app, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &app{root: root, lock: lock, lockPath: lockPath, git: g}, nil
+	return &app{root: root, lock: lock, git: g}, nil
 }
 
 func (a *app) close() {
@@ -199,7 +197,7 @@ func (a *app) preserveLocalOnly(e Entry, stage string) {
 }
 
 func (a *app) saveLock() error {
-	return a.lock.save(a.lockPath)
+	return saveSkillLock(a.root, a.lock)
 }
 
 func nowUTC() string {

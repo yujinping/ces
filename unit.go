@@ -10,8 +10,9 @@ import (
 	"strings"
 )
 
-// toolsDirName 是仓库里存放工具锁的目录：一工具一文件 tools/<id>.json。
-const toolsDirName = "tools"
+// toolsDirName 是仓库里存放工具锁的目录：一工具一文件 tools.lock.d/<id>.json。
+// 仓库里的 tools/ 留给用户自己放东西，不与 lock 抢目录。
+const toolsDirName = "tools.lock.d"
 
 // Unit 是"被同步对象"的统一信封。见 docs/spec-tools.md §2。
 // 阶段 0 只有技能在运行期借这个结构走 Driver；tool 从阶段 1 起落盘。

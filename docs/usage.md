@@ -4,7 +4,7 @@
 
 | 命令 | 只做什么 | 不做什么 |
 | --- | --- | --- |
-| `add` | 登记技能到 `skills.lock.json`；`--vendor` 才写仓库副本 | 不碰安装目录 |
+| `add` | 登记技能到 `skills.lock.d/<name>.json`；`--vendor` 才写仓库副本 | 不碰安装目录 |
 | `update` | 刷新 lock（registry pin、builtin hash、vendor 副本） | 不碰安装目录 |
 | `sync` | 按 lock 部署到安装目录，强制覆盖 | 不更新 lock、不提交 |
 
@@ -12,37 +12,49 @@ git 的 commit / push / rebase 由作者自己完成。
 
 ## lock
 
-`skills.lock.json` 是唯一清单，随仓库入库：
+`skills.lock.d/` 是唯一清单，**一技能一文件**，随仓库入库：
+
+```
+skills.lock.d/
+├── handoff.json
+└── my-skill.json
+```
+
+`skills.lock.d/handoff.json`：
 
 ```json
 {
-  "version": 2,
-  "skills": [
-    {
-      "name": "handoff",
-      "source": "registry",
-      "repo": "https://github.com/yujinping/handoff.git",
-      "ref": "main",
-      "commit": "5c0fa1cc5207b0aa249a320bb227a764b500688c",
-      "path": "skills/handoff",
-      "tree_hash": "e15e...30c4"
-    },
-    {
-      "name": "my-skill",
-      "source": "builtin",
-      "path": "skills/my-skill",
-      "tree_hash": "9a2b...77c1"
-    }
-  ]
+  "kind": "skill",
+  "name": "handoff",
+  "source": "registry",
+  "repo": "https://github.com/yujinping/handoff.git",
+  "ref": "main",
+  "commit": "5c0fa1cc5207b0aa249a320bb227a764b500688c",
+  "path": "skills/handoff",
+  "tree_hash": "e15e...30c4"
 }
 ```
 
+`skills.lock.d/my-skill.json`：
+
+```json
+{
+  "kind": "skill",
+  "name": "my-skill",
+  "source": "builtin",
+  "path": "skills/my-skill",
+  "tree_hash": "9a2b...77c1"
+}
+```
+
+- 文件名必须与 `name` 一致；`kind` 固定 `skill`，不合法 fail-closed。
 - `source`：`registry` / `builtin` / 省略或 `vendor`。
 - `registry`、`vendor`：必须有 `repo`、`ref`、40 位 `commit`。
 - `builtin`：不能有 `repo/ref/commit`；内容就是聚合仓库的 `skills/<name>`。
 - `tree_hash`：内容摘要（相对路径 + 可执行位 + 文件 SHA-256，排序遍历），
   用于 `sync` 校验 lock 与内容一致。
 - `builtin` 不 pin commit：版本跟聚合仓库的 ref 走。要冻结整体版本，给仓库打 tag。
+- 新增/删除技能就是新增/删除文件：两台机器各加一个技能不会冲突。
 
 ## add
 
