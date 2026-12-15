@@ -104,6 +104,9 @@ func cmdToolSync(args []string) int {
 		return 0
 	}
 	registerToolDrivers(cfg)
+	if !*dry {
+		flushPending(rootDir, *jsonOut)
+	}
 	machine := cfg.machineName()
 
 	runOne := func(u Unit) toolSyncItem {
