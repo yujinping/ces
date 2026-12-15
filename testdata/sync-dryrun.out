@@ -1,0 +1,6 @@
+同步来源: 本地仓库 @WORK@/repo
+安装目录: @WORK@/install-dry
+another: 将安装（builtin）将覆盖 @WORK@/install-dry/another
+local: 将安装（builtin）将覆盖 @WORK@/install-dry/local
+remote: 将安装（registry）将覆盖 @WORK@/install-dry/remote
+vendor: 将安装（registry）将覆盖 @WORK@/install-dry/vendor

@@ -54,6 +54,10 @@ func run(args []string) int {
 		return cmdUpdate(rest)
 	case "sync":
 		return cmdSync(rest)
+	case "tool":
+		return cmdTool(rest)
+	case "self":
+		return cmdSelf(rest)
 	case "version", "-v", "--version":
 		fmt.Printf("skills %s\n", version)
 		return 0

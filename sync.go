@@ -139,6 +139,8 @@ func cmdSync(args []string) int {
 		plan = a.lock.Skills
 	}
 
+	drv := newSkillDriver(a, g, repo, remoteCommit, installDir, remoteMode, newTemp, plan)
+
 	// 先亮出来源和安装目录：拉取/解包可能耗时几十秒，否则看起来像卡死。
 	if !*jsonOut {
 		if remoteMode {
@@ -150,7 +152,7 @@ func cmdSync(args []string) int {
 	}
 
 	if !*dry {
-		converted, cerr := ensureRealInstallDir(installDir)
+		converted, cerr := drv.Prepare()
 		if cerr != nil {
 			return fail(cerr)
 		}
@@ -164,61 +166,34 @@ func cmdSync(args []string) int {
 	jobs := resolveJobs(*jobsFlag, len(plan))
 	runOne := func(e Entry) syncItem {
 		item := syncItem{Name: e.Name, Source: sourceOf(e), Action: "installed"}
+		u := skillUnit(e, installDir)
 		target := filepath.Join(installDir, e.Name)
-		if *dry {
-			item.Action = "planned"
-			item.Detail = "将覆盖 " + target
-			if fi, lerr := os.Lstat(target); lerr == nil && fi.Mode()&os.ModeSymlink != 0 {
-				item.Detail = "将删除软链并写入真实目录: " + target
-			}
-			return item
-		}
 		failOne := func(err error) syncItem {
 			fmt.Fprintf(os.Stderr, "%s: %v\n", e.Name, err)
 			item.Action = "error"
 			item.Detail = err.Error()
 			return item
 		}
-		var src string
-		switch {
-		case e.remote():
-			tmp, terr := newTemp()
-			if terr != nil {
-				return failOne(terr)
-			}
-			if err := g.archive(e.Repo, e.Commit, e.Path, tmp); err != nil {
-				return failOne(err)
-			}
-			if err := verifyTree(tmp, e); err != nil {
-				return failOne(err)
-			}
-			src = tmp
-		case remoteMode:
-			tmp, terr := newTemp()
-			if terr != nil {
-				return failOne(terr)
-			}
-			if err := g.archive(repo, remoteCommit, e.Path, tmp); err != nil {
-				return failOne(err)
-			}
-			if e.builtin() {
-				if err := verifyTree(tmp, e); err != nil {
-					return failOne(err)
-				}
-			}
-			src = tmp
-		default:
-			src = a.dest(e.Name)
-			if !isDir(src) {
-				return failOne(fmt.Errorf("源目录不存在: %s（先运行 skills update 修复 builtin，或检查 vendor 目录）", src))
-			}
-			if e.builtin() {
-				if err := verifyTree(src, e); err != nil {
-					return failOne(fmt.Errorf("%v（先运行 skills update）", err))
-				}
-			}
+		p, err := drv.Probe(u)
+		if err != nil {
+			return failOne(err)
 		}
-		if err := replaceDir(target, src); err != nil {
+		pl, err := drv.Plan(u, p)
+		if err != nil {
+			return failOne(err)
+		}
+		if *dry {
+			item.Action = "planned"
+			item.Detail = pl.Reason
+			if fi, lerr := os.Lstat(target); lerr == nil && fi.Mode()&os.ModeSymlink != 0 {
+				item.Detail = "将删除软链并写入真实目录: " + target
+			}
+			return item
+		}
+		if err := drv.Apply(u, pl, ApplyOpts{DryRun: *dry, Backup: true}); err != nil {
+			return failOne(err)
+		}
+		if err := drv.Verify(u); err != nil {
 			return failOne(err)
 		}
 		return item
@@ -374,39 +349,4 @@ func sourceOf(e Entry) string {
 	default:
 		return "vendor"
 	}
-}
-
-// ensureRealInstallDir 确保安装根是真实目录；如果是软链，删掉软链再建目录。
-func ensureRealInstallDir(dir string) (bool, error) {
-	fi, err := os.Lstat(dir)
-	if os.IsNotExist(err) {
-		return false, os.MkdirAll(dir, 0o755)
-	}
-	if err != nil {
-		return false, err
-	}
-	if fi.Mode()&os.ModeSymlink != 0 {
-		if err := os.Remove(dir); err != nil {
-			return false, err
-		}
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return false, err
-		}
-		return true, nil
-	}
-	if !fi.IsDir() {
-		return false, fmt.Errorf("%s 已存在且不是目录", dir)
-	}
-	return false, nil
-}
-
-func verifyTree(dir string, e Entry) error {
-	state, err := hashTree(dir)
-	if err != nil {
-		return fmt.Errorf("计算目录哈希失败: %w", err)
-	}
-	if state.Hash != e.TreeHash {
-		return fmt.Errorf("内容与 lock 不一致（lock %s，实际 %s）；先运行 skills update", shortSHA(e.TreeHash), shortSHA(state.Hash))
-	}
-	return nil
 }

@@ -12,6 +12,7 @@ export HOME="$WORK/home"
 UP="$WORK/up"
 REPO="$WORK/repo"
 FAILED=0
+GOLDEN="${GOLDEN:-$(cd "$(dirname "$0")" && pwd)/testdata/sync-dryrun.out}"
 
 say() { printf '\n== %s\n' "$*"; }
 fail() { printf 'FAIL: %s\n' "$*"; FAILED=1; }
@@ -136,10 +137,21 @@ expect 0 "$BIN" sync --root "$REPO" --dir "$WORK/install1"
 grep -q r2 "$WORK/install1/remote/SKILL.md" || fail "registry 未更新到 r2"
 [ -d "$REPO/skills/remote" ] && fail "registry 不应写仓库副本"
 
-say "9. sync --dry-run 不创建目录"
+say "9. sync --dry-run 不创建目录，输出与 golden 逐字节一致"
 expect 0 "$BIN" sync --root "$REPO" --dir "$WORK/install-dry" --dry-run
 [ -e "$WORK/install-dry" ] && fail "dry-run 创建了安装目录"
 grep -q "将安装" "$WORK/out.txt" || fail "dry-run 未输出计划"
+sed -e "s|$WORK|@WORK@|g" -e "s|$HOME|@HOME@|g" "$WORK/out.txt" >"$WORK/out.norm"
+if [ ! -f "$GOLDEN" ]; then
+	mkdir -p "$(dirname "$GOLDEN")"
+	cp "$WORK/out.norm" "$GOLDEN"
+	ok "已生成 golden：$GOLDEN"
+elif ! diff -u "$GOLDEN" "$WORK/out.norm" >"$WORK/golden.diff"; then
+	fail "sync --dry-run 输出与 golden 不一致"
+	sed 's/^/    /' "$WORK/golden.diff"
+else
+	ok "sync --dry-run 输出与 golden 一致"
+fi
 
 say "10. 消费端：从远端仓库 sync，无本地 clone"
 gitsave "$REPO" "author snapshot"
