@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -223,6 +224,126 @@ func runSelfUpdate(req selfUpdateRequest) int {
 		}
 	}
 	return 0
+}
+
+// ---- sync 前自动自更新 ----
+
+type selfUpdateCache struct {
+	CheckedAt string `json:"checked_at"`
+	Latest    string `json:"latest,omitempty"`
+}
+
+func selfUpdateCachePath() string {
+	return filepath.Join(skillsCacheDir(), selfUpdateCacheFile)
+}
+
+func readSelfUpdateCache() (selfUpdateCache, bool) {
+	b, err := os.ReadFile(selfUpdateCachePath())
+	if err != nil {
+		return selfUpdateCache{}, false
+	}
+	var c selfUpdateCache
+	if json.Unmarshal(b, &c) != nil {
+		return selfUpdateCache{}, false
+	}
+	return c, true
+}
+
+func writeSelfUpdateCache(c selfUpdateCache) {
+	b, err := json.MarshalIndent(c, "", "  ")
+	if err != nil {
+		return
+	}
+	path := selfUpdateCachePath()
+	if os.MkdirAll(filepath.Dir(path), 0o755) != nil {
+		return
+	}
+	_ = writeFileAtomic(path, append(b, '\n'), 0o644)
+}
+
+// cacheFresh：daily 模式下 24 小时内不重复查询。
+func cacheFresh(c selfUpdateCache, now time.Time, maxAge time.Duration) bool {
+	if c.CheckedAt == "" {
+		return false
+	}
+	t, err := time.Parse(time.RFC3339, c.CheckedAt)
+	if err != nil {
+		return false
+	}
+	return now.Sub(t) < maxAge
+}
+
+// autoSelfUpdate 按配置检查并替换本机二进制；返回是否真的更新了。
+func autoSelfUpdate(cfg config, exe string, now time.Time) bool {
+	if strings.TrimSpace(os.Getenv("SKILLS_NO_SELF_UPDATE")) != "" {
+		return false
+	}
+	mode := cfg.Tools.SelfUpdate
+	if mode == "" || mode == "off" {
+		return false
+	}
+	maxAge := 24 * time.Hour
+	if mode == "always" {
+		maxAge = 0
+	}
+	if c, ok := readSelfUpdateCache(); ok && cacheFresh(c, now, maxAge) {
+		return false
+	}
+	info, err := resolveSelfUpdate(cfg, version, "")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "提示: 检查 skills 更新失败: %v\n", err)
+		writeSelfUpdateCache(selfUpdateCache{CheckedAt: now.Format(time.RFC3339)})
+		return false
+	}
+	if !info.Update {
+		writeSelfUpdateCache(selfUpdateCache{CheckedAt: now.Format(time.RFC3339), Latest: info.Latest})
+		return false
+	}
+	if err := applySelfUpdate(exe, info, nil); err != nil {
+		fmt.Fprintf(os.Stderr, "提示: 自动更新 skills 失败: %v\n", err)
+		writeSelfUpdateCache(selfUpdateCache{CheckedAt: now.Format(time.RFC3339), Latest: info.Latest})
+		return false
+	}
+	writeSelfUpdateCache(selfUpdateCache{CheckedAt: now.Format(time.RFC3339), Latest: info.Latest})
+	fmt.Fprintf(os.Stderr, "提示: 已自动更新 skills %s -> %s，用新版本继续\n", version, info.Latest)
+	return true
+}
+
+// maybeAutoSelfUpdate 从 sync 的参数里取配置并做自动检查；返回 exe 与是否更新。
+func maybeAutoSelfUpdate(args []string) (string, bool) {
+	if flagBool(args, "dry-run") || strings.TrimSpace(os.Getenv("SKILLS_NO_SELF_UPDATE")) != "" {
+		return "", false
+	}
+	cfg, ok := autoUpdateConfig(args)
+	if !ok || cfg.Tools.SelfUpdate == "off" {
+		return "", false
+	}
+	exe, err := selfExecutable()
+	if err != nil {
+		return "", false
+	}
+	return exe, autoSelfUpdate(cfg, exe, time.Now())
+}
+
+// autoUpdateConfig 优先用仓库配置；找不到仓库时退回用户配置。
+func autoUpdateConfig(args []string) (config, bool) {
+	if p, ok := flagValue(args, "config"); ok && p != "" {
+		cfg, _, err := loadConfigAt(p)
+		return cfg, err == nil
+	}
+	root := ""
+	if v, ok := flagValue(args, "root"); ok {
+		root = v
+	}
+	if rootDir, err := findRoot(defaultRoot(root)); err == nil {
+		if cfg, _, cerr := loadConfig(rootDir, ""); cerr == nil {
+			return cfg, true
+		}
+	}
+	if cfg, _, err := loadUserConfig(""); err == nil {
+		return cfg, true
+	}
+	return config{}, false
 }
 
 func cmdSelfUpdate(args []string) int {

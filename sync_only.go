@@ -9,6 +9,12 @@ import (
 // cmdSync 是 skills sync 的入口：按 --only 分发到 skills / tools。
 // 默认 all：仓库没有 tools.lock.d/ 时直接走 skills（零额外读写）。
 func cmdSync(args []string) int {
+	// self_update=daily|always：在同步前检查并更新 skills 自己；失败只告警不阻断。
+	if exe, updated := maybeAutoSelfUpdate(args); updated {
+		if rerr := reexecSelf(exe, os.Args); rerr != nil {
+			fmt.Fprintf(os.Stderr, "提示: 重新执行失败，继续用当前进程: %v\n", rerr)
+		}
+	}
 	only := "all"
 	if v, ok := flagValue(args, "only"); ok {
 		only = v

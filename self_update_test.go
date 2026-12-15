@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func writeSelfTestConfig(t *testing.T, api string) string {
@@ -208,5 +209,121 @@ func TestCmdSelfRejectsUnknownSubcommand(t *testing.T) {
 	}
 	if code := cmdSelf(nil); code != 2 {
 		t.Fatalf("空 self 子命令应退出 2，实际 %d", code)
+	}
+}
+
+func writeOldSelfExe(t *testing.T) string {
+	t.Helper()
+	exe := filepath.Join(t.TempDir(), "skills")
+	if err := os.WriteFile(exe, []byte("old"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return exe
+}
+
+func TestAutoSelfUpdateDailySkipsFreshCache(t *testing.T) {
+	t.Setenv("SKILLS_CACHE", t.TempDir())
+	exe := writeOldSelfExe(t)
+	cfg := testConfig("http://127.0.0.1:1", "")
+	cfg.Tools.SelfUpdate = "daily"
+	now := time.Now()
+	writeSelfUpdateCache(selfUpdateCache{CheckedAt: now.Add(-time.Hour).Format(time.RFC3339)})
+	if autoSelfUpdate(cfg, exe, now) {
+		t.Fatal("daily 缓存未过期时不应更新")
+	}
+	got, _ := os.ReadFile(exe)
+	if string(got) != "old" {
+		t.Fatalf("不应替换二进制: %q", got)
+	}
+}
+
+func TestAutoSelfUpdateDailyAppliesAndWritesCache(t *testing.T) {
+	t.Setenv("SKILLS_CACHE", t.TempDir())
+	newBin := []byte("#!/bin/sh\necho skills 9.9.9\n")
+	fg := newFakeGitHub(t, selfReleaseFixture("9.9.9", newBin))
+	cfg := testConfig(fg.srv.URL, "")
+	cfg.Tools.SelfUpdate = "daily"
+	exe := writeOldSelfExe(t)
+	now := time.Now()
+	writeSelfUpdateCache(selfUpdateCache{CheckedAt: now.Add(-25 * time.Hour).Format(time.RFC3339)})
+	if !autoSelfUpdate(cfg, exe, now) {
+		t.Fatal("缓存过期且有新版应自动更新")
+	}
+	got, _ := os.ReadFile(exe)
+	if string(got) != string(newBin) {
+		t.Fatalf("应替换为发行版二进制: %q", got)
+	}
+	c, ok := readSelfUpdateCache()
+	if !ok || c.Latest != "9.9.9" || c.CheckedAt == "" {
+		t.Fatalf("应写入缓存: %+v %v", c, ok)
+	}
+}
+
+func TestAutoSelfUpdateDisabledByEnv(t *testing.T) {
+	t.Setenv("SKILLS_CACHE", t.TempDir())
+	t.Setenv("SKILLS_NO_SELF_UPDATE", "1")
+	newBin := []byte("#!/bin/sh\necho skills 9.9.9\n")
+	fg := newFakeGitHub(t, selfReleaseFixture("9.9.9", newBin))
+	cfg := testConfig(fg.srv.URL, "")
+	cfg.Tools.SelfUpdate = "always"
+	exe := writeOldSelfExe(t)
+	if autoSelfUpdate(cfg, exe, time.Now()) {
+		t.Fatal("SKILLS_NO_SELF_UPDATE 应关闭自动更新")
+	}
+	got, _ := os.ReadFile(exe)
+	if string(got) != "old" {
+		t.Fatalf("不应替换二进制: %q", got)
+	}
+}
+
+func TestAutoSelfUpdateAlwaysIgnoresFreshCache(t *testing.T) {
+	t.Setenv("SKILLS_CACHE", t.TempDir())
+	newBin := []byte("#!/bin/sh\necho skills 9.9.9\n")
+	fg := newFakeGitHub(t, selfReleaseFixture("9.9.9", newBin))
+	cfg := testConfig(fg.srv.URL, "")
+	cfg.Tools.SelfUpdate = "always"
+	exe := writeOldSelfExe(t)
+	now := time.Now()
+	writeSelfUpdateCache(selfUpdateCache{CheckedAt: now.Format(time.RFC3339)})
+	if !autoSelfUpdate(cfg, exe, now) {
+		t.Fatal("always 模式应忽略新鲜缓存")
+	}
+}
+
+func TestAutoSelfUpdateErrorThrottledDaily(t *testing.T) {
+	t.Setenv("SKILLS_CACHE", t.TempDir())
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+	cfg := testConfig(srv.URL, "")
+	cfg.Tools.SelfUpdate = "daily"
+	exe := writeOldSelfExe(t)
+	now := time.Now()
+	captureStdout(t, func() {
+		if autoSelfUpdate(cfg, exe, now) {
+			t.Fatal("API 失败不应更新")
+		}
+	})
+	c, ok := readSelfUpdateCache()
+	if !ok || c.CheckedAt == "" {
+		t.Fatalf("失败后也应写 checked_at 防重试风暴: %+v %v", c, ok)
+	}
+	if c.Latest != "" {
+		t.Fatalf("失败时 latest 应为空: %+v", c)
+	}
+}
+
+func TestMaybeAutoSelfUpdateSkipsDryRun(t *testing.T) {
+	t.Setenv("SKILLS_CACHE", t.TempDir())
+	newBin := []byte("#!/bin/sh\necho skills 9.9.9\n")
+	fg := newFakeGitHub(t, selfReleaseFixture("9.9.9", newBin))
+	cfgPath := filepath.Join(t.TempDir(), "config.toml")
+	content := "[tools]\ngithub_api = \"" + fg.srv.URL + "\"\nself_update = \"always\"\n"
+	if err := os.WriteFile(cfgPath, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, updated := maybeAutoSelfUpdate([]string{"--config", cfgPath, "--dry-run"}); updated {
+		t.Fatal("--dry-run 不应触发自动更新")
 	}
 }
