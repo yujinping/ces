@@ -15,7 +15,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -39,14 +38,7 @@ func newReleaseDriver(cfg config) *releaseDriver {
 }
 
 func blobCacheDir() string {
-	if env := os.Getenv("SKILLS_CACHE"); env != "" {
-		return filepath.Join(env, "blobs")
-	}
-	base, err := os.UserCacheDir()
-	if err != nil {
-		base = os.TempDir()
-	}
-	return filepath.Join(base, "skills", "blobs")
+	return filepath.Join(skillsCacheDir(), "blobs")
 }
 
 type ghRelease struct {
@@ -538,18 +530,6 @@ func detectManager(path string) string {
 	default:
 		return "release"
 	}
-}
-
-func ownerOf(path string) string {
-	fi, err := os.Stat(path)
-	if err != nil {
-		return ""
-	}
-	st, ok := fi.Sys().(*syscall.Stat_t)
-	if !ok {
-		return ""
-	}
-	return fmt.Sprintf("%d", st.Uid)
 }
 
 // writableDir 通过真建一个临时文件判断目录可写（比只看权限位可靠）。
