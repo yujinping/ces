@@ -222,7 +222,7 @@ func writeOldSelfExe(t *testing.T) string {
 }
 
 func TestAutoSelfUpdateDailySkipsFreshCache(t *testing.T) {
-	t.Setenv("SKILLS_CACHE", t.TempDir())
+	t.Setenv("CES_CACHE", t.TempDir())
 	exe := writeOldSelfExe(t)
 	cfg := testConfig("http://127.0.0.1:1", "")
 	cfg.Tools.SelfUpdate = "daily"
@@ -238,7 +238,7 @@ func TestAutoSelfUpdateDailySkipsFreshCache(t *testing.T) {
 }
 
 func TestAutoSelfUpdateDailyAppliesAndWritesCache(t *testing.T) {
-	t.Setenv("SKILLS_CACHE", t.TempDir())
+	t.Setenv("CES_CACHE", t.TempDir())
 	newBin := []byte("#!/bin/sh\necho skills 9.9.9\n")
 	fg := newFakeGitHub(t, selfReleaseFixture("9.9.9", newBin))
 	cfg := testConfig(fg.srv.URL, "")
@@ -260,15 +260,15 @@ func TestAutoSelfUpdateDailyAppliesAndWritesCache(t *testing.T) {
 }
 
 func TestAutoSelfUpdateDisabledByEnv(t *testing.T) {
-	t.Setenv("SKILLS_CACHE", t.TempDir())
-	t.Setenv("SKILLS_NO_SELF_UPDATE", "1")
+	t.Setenv("CES_CACHE", t.TempDir())
+	t.Setenv("CES_NO_SELF_UPDATE", "1")
 	newBin := []byte("#!/bin/sh\necho skills 9.9.9\n")
 	fg := newFakeGitHub(t, selfReleaseFixture("9.9.9", newBin))
 	cfg := testConfig(fg.srv.URL, "")
 	cfg.Tools.SelfUpdate = "always"
 	exe := writeOldSelfExe(t)
 	if autoSelfUpdate(cfg, exe, time.Now()) {
-		t.Fatal("SKILLS_NO_SELF_UPDATE 应关闭自动更新")
+		t.Fatal("CES_NO_SELF_UPDATE 应关闭自动更新")
 	}
 	got, _ := os.ReadFile(exe)
 	if string(got) != "old" {
@@ -277,7 +277,7 @@ func TestAutoSelfUpdateDisabledByEnv(t *testing.T) {
 }
 
 func TestAutoSelfUpdateAlwaysIgnoresFreshCache(t *testing.T) {
-	t.Setenv("SKILLS_CACHE", t.TempDir())
+	t.Setenv("CES_CACHE", t.TempDir())
 	newBin := []byte("#!/bin/sh\necho skills 9.9.9\n")
 	fg := newFakeGitHub(t, selfReleaseFixture("9.9.9", newBin))
 	cfg := testConfig(fg.srv.URL, "")
@@ -291,7 +291,7 @@ func TestAutoSelfUpdateAlwaysIgnoresFreshCache(t *testing.T) {
 }
 
 func TestAutoSelfUpdateErrorThrottledDaily(t *testing.T) {
-	t.Setenv("SKILLS_CACHE", t.TempDir())
+	t.Setenv("CES_CACHE", t.TempDir())
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
@@ -315,7 +315,7 @@ func TestAutoSelfUpdateErrorThrottledDaily(t *testing.T) {
 }
 
 func TestMaybeAutoSelfUpdateSkipsDryRun(t *testing.T) {
-	t.Setenv("SKILLS_CACHE", t.TempDir())
+	t.Setenv("CES_CACHE", t.TempDir())
 	newBin := []byte("#!/bin/sh\necho skills 9.9.9\n")
 	fg := newFakeGitHub(t, selfReleaseFixture("9.9.9", newBin))
 	cfgPath := filepath.Join(t.TempDir(), "config.toml")
@@ -325,5 +325,18 @@ func TestMaybeAutoSelfUpdateSkipsDryRun(t *testing.T) {
 	}
 	if _, updated := maybeAutoSelfUpdate([]string{"--config", cfgPath, "--dry-run"}); updated {
 		t.Fatal("--dry-run 不应触发自动更新")
+	}
+}
+
+func TestAutoSelfUpdateIgnoresLegacyEnv(t *testing.T) {
+	t.Setenv("CES_CACHE", t.TempDir())
+	t.Setenv("SKILLS_NO_SELF_UPDATE", "1")
+	newBin := []byte("#!/bin/sh\necho ces 9.9.9\n")
+	fg := newFakeGitHub(t, selfReleaseFixture("9.9.9", newBin))
+	cfg := testConfig(fg.srv.URL, "")
+	cfg.Tools.SelfUpdate = "always"
+	exe := writeOldSelfExe(t)
+	if !autoSelfUpdate(cfg, exe, time.Now()) {
+		t.Fatal("旧的 SKILLS_NO_SELF_UPDATE 不应再关闭自动更新")
 	}
 }

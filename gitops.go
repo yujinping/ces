@@ -28,17 +28,17 @@ type gitRunner struct {
 
 func newGitRunner() (*gitRunner, error) {
 	dir := ""
-	if env := os.Getenv("SKILLS_CACHE"); env != "" {
+	if env := os.Getenv("CES_CACHE"); env != "" {
 		dir = filepath.Join(env, "mirrors")
 	} else {
 		base, err := os.UserCacheDir()
 		if err != nil {
 			return nil, err
 		}
-		dir = filepath.Join(base, "skills", "mirrors")
+		dir = filepath.Join(base, "ces", "mirrors")
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		fallback := filepath.Join(os.TempDir(), "skills", "mirrors")
+		fallback := filepath.Join(os.TempDir(), "ces", "mirrors")
 		if err2 := os.MkdirAll(fallback, 0o755); err2 != nil {
 			return nil, fmt.Errorf("无法创建镜像缓存目录 %s: %v", dir, err)
 		}

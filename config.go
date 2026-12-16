@@ -64,18 +64,11 @@ func defaultConfig() config {
 func loadConfig(root, path string) (config, string, error) {
 	if path == "" {
 		path = filepath.Join(root, configRelPath)
-		// 兼容旧路径：新目录不存在时回退到 config/skillctl/config.toml。
-		if _, err := os.Stat(path); os.IsNotExist(err) {
-			old := filepath.Join(root, "config/skillctl/config.toml")
-			if _, err := os.Stat(old); err == nil {
-				path = old
-			}
-		}
 	}
 	return loadConfigAt(path)
 }
 
-// loadUserConfig 读取消费端配置：--config / SKILLS_CONFIG / ~/.config/skills/config.toml。
+// loadUserConfig 读取消费端配置：--config / CES_CONFIG / ~/.config/ces/config.toml。
 func loadUserConfig(path string) (config, string, error) {
 	if path == "" {
 		path = defaultUserConfigPath()
@@ -84,10 +77,10 @@ func loadUserConfig(path string) (config, string, error) {
 }
 
 func defaultUserConfigPath() string {
-	if env := strings.TrimSpace(os.Getenv("SKILLS_CONFIG")); env != "" {
+	if env := strings.TrimSpace(os.Getenv("CES_CONFIG")); env != "" {
 		return expandHome(env)
 	}
-	return expandHome("~/.config/skills/config.toml")
+	return expandHome("~/.config/ces/config.toml")
 }
 
 func loadConfigAt(path string) (config, string, error) {
@@ -183,16 +176,16 @@ func (c config) toolsDir() string {
 	return expandHome(c.Tools.Dir)
 }
 
-// skillsCacheDir 是本地缓存根目录：SKILLS_CACHE 优先，否则 os.UserCacheDir()/skills。
-func skillsCacheDir() string {
-	if env := strings.TrimSpace(os.Getenv("SKILLS_CACHE")); env != "" {
+// cesCacheDir 是本地缓存根目录：CES_CACHE 优先，否则 os.UserCacheDir()/ces。
+func cesCacheDir() string {
+	if env := strings.TrimSpace(os.Getenv("CES_CACHE")); env != "" {
 		return env
 	}
 	base, err := os.UserCacheDir()
 	if err != nil {
 		base = os.TempDir()
 	}
-	return filepath.Join(base, "skills")
+	return filepath.Join(base, "ces")
 }
 
 // toolAutopush：upgrade 成功后是否自动 commit+push，默认开。
@@ -200,17 +193,17 @@ func (c config) toolAutopush() bool {
 	return c.Tools.Autopush == nil || *c.Tools.Autopush
 }
 
-// ghAPI 返回 GitHub API 根地址；SKILLS_GH_API 优先（测试用）。
+// ghAPI 返回 GitHub API 根地址；CES_GH_API 优先（测试用）。
 func (c config) ghAPI() string {
-	if env := strings.TrimSpace(os.Getenv("SKILLS_GH_API")); env != "" {
+	if env := strings.TrimSpace(os.Getenv("CES_GH_API")); env != "" {
 		return strings.TrimRight(env, "/")
 	}
 	return strings.TrimRight(c.Tools.GithubAPI, "/")
 }
 
-// ghMirror 返回下载镜像前缀；SKILLS_GH_MIRROR 优先（测试用）。
+// ghMirror 返回下载镜像前缀；CES_GH_MIRROR 优先（测试用）。
 func (c config) ghMirror() string {
-	if env := strings.TrimSpace(os.Getenv("SKILLS_GH_MIRROR")); env != "" {
+	if env := strings.TrimSpace(os.Getenv("CES_GH_MIRROR")); env != "" {
 		return strings.TrimRight(env, "/")
 	}
 	return c.Tools.Mirror

@@ -279,7 +279,7 @@ func replaceDir(dst, src string) error {
 	if err := os.MkdirAll(parent, 0o755); err != nil {
 		return err
 	}
-	stage, err := os.MkdirTemp(parent, ".skills-new-")
+	stage, err := os.MkdirTemp(parent, ".ces-new-")
 	if err != nil {
 		return err
 	}
@@ -289,7 +289,7 @@ func replaceDir(dst, src string) error {
 	}
 	bak := ""
 	if _, err := os.Lstat(dst); err == nil {
-		bak = dst + ".skills-old"
+		bak = dst + ".ces-old"
 		if err := os.RemoveAll(bak); err != nil {
 			os.RemoveAll(stage)
 			return err
@@ -402,7 +402,7 @@ func ignoredName(name string) bool {
 	case ".git", ".DS_Store", "node_modules", "_user_meta.json", "__pycache__":
 		return true
 	}
-	if strings.HasPrefix(name, ".skills-") {
+	if strings.HasPrefix(name, ".ces-") {
 		return true
 	}
 	return strings.HasSuffix(name, ".pyc")

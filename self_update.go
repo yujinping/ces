@@ -134,7 +134,7 @@ func applySelfUpdate(target string, info selfUpdateInfo, client *http.Client) er
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, ".skills-new-*")
+	tmp, err := os.CreateTemp(dir, ".ces-new-*")
 	if err != nil {
 		return err
 	}
@@ -234,7 +234,7 @@ type selfUpdateCache struct {
 }
 
 func selfUpdateCachePath() string {
-	return filepath.Join(skillsCacheDir(), selfUpdateCacheFile)
+	return filepath.Join(cesCacheDir(), selfUpdateCacheFile)
 }
 
 func readSelfUpdateCache() (selfUpdateCache, bool) {
@@ -275,7 +275,7 @@ func cacheFresh(c selfUpdateCache, now time.Time, maxAge time.Duration) bool {
 
 // autoSelfUpdate 按配置检查并替换本机二进制；返回是否真的更新了。
 func autoSelfUpdate(cfg config, exe string, now time.Time) bool {
-	if strings.TrimSpace(os.Getenv("SKILLS_NO_SELF_UPDATE")) != "" {
+	if strings.TrimSpace(os.Getenv("CES_NO_SELF_UPDATE")) != "" {
 		return false
 	}
 	mode := cfg.Tools.SelfUpdate
@@ -311,7 +311,7 @@ func autoSelfUpdate(cfg config, exe string, now time.Time) bool {
 
 // maybeAutoSelfUpdate 从 sync 的参数里取配置并做自动检查；返回 exe 与是否更新。
 func maybeAutoSelfUpdate(args []string) (string, bool) {
-	if flagBool(args, "dry-run") || strings.TrimSpace(os.Getenv("SKILLS_NO_SELF_UPDATE")) != "" {
+	if flagBool(args, "dry-run") || strings.TrimSpace(os.Getenv("CES_NO_SELF_UPDATE")) != "" {
 		return "", false
 	}
 	cfg, ok := autoUpdateConfig(args)

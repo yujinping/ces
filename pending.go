@@ -9,7 +9,7 @@ import (
 )
 
 // pendingPush 记录"锁已本地提交、但 push 失败"的工具，等下次 sync/upgrade 重放。
-// 存在仓库的 .git/skillctl-pending/ 下：属于本机状态，不进工作区、不用 gitignore。
+// 存在仓库的 .git/ces-pending/ 下：属于本机状态，不进工作区、不用 gitignore。
 type pendingPush struct {
 	ID        string `json:"id"`
 	CreatedAt string `json:"created_at"`
@@ -25,7 +25,7 @@ func pendingDir(repoRoot string) (string, error) {
 	if !filepath.IsAbs(gitDir) {
 		gitDir = filepath.Join(repoRoot, gitDir)
 	}
-	return filepath.Join(gitDir, "skillctl-pending"), nil
+	return filepath.Join(gitDir, "ces-pending"), nil
 }
 
 func writePending(repoRoot string, p pendingPush) error {

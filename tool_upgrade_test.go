@@ -60,7 +60,7 @@ func TestToolUpgradePushAndPending(t *testing.T) {
 	fg := newFakeGitHub(t, map[string]map[string][]byte{
 		"v1.0.0": mk("1.0.0"), "v2.0.0": mk("2.0.0"), "v3.0.0": mk("3.0.0"), "v4.0.0": mk("4.0.0"), "v5.0.0": mk("5.0.0"),
 	})
-	t.Setenv("SKILLS_CACHE", t.TempDir())
+	t.Setenv("CES_CACHE", t.TempDir())
 	origin, a, b := setupTwoClones(t, fg.srv.URL)
 	binA, binB := t.TempDir(), t.TempDir()
 
@@ -106,7 +106,7 @@ func TestToolUpgradePushAndPending(t *testing.T) {
 	if code := cmdToolUpgrade([]string{"--root", a, "--dir", binA}); code == 0 {
 		t.Fatal("push 失败时 upgrade 应返回非 0")
 	}
-	if _, statErr := os.Stat(filepath.Join(a, ".git", "skillctl-pending", "demo.json")); statErr != nil {
+	if _, statErr := os.Stat(filepath.Join(a, ".git", "ces-pending", "demo.json")); statErr != nil {
 		t.Fatalf("push 失败后应写 pending: %v", statErr)
 	}
 	units, _ = loadToolsDir(a)
@@ -120,7 +120,7 @@ func TestToolUpgradePushAndPending(t *testing.T) {
 	if code := cmdToolSync([]string{"--root", a, "--dir", binA}); code != 0 {
 		t.Fatalf("恢复远端后 sync 退出码 %d", code)
 	}
-	if _, statErr := os.Stat(filepath.Join(a, ".git", "skillctl-pending", "demo.json")); !os.IsNotExist(statErr) {
+	if _, statErr := os.Stat(filepath.Join(a, ".git", "ces-pending", "demo.json")); !os.IsNotExist(statErr) {
 		t.Fatalf("flush 成功后 pending 应被删除: %v", statErr)
 	}
 	if !strings.Contains(mustGit(t, origin, "log", "--oneline", "-1"), "5.0.0") {

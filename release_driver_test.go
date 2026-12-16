@@ -177,7 +177,7 @@ func TestReleaseApplyVerifyAndCache(t *testing.T) {
 	fg := newFakeGitHub(t, map[string]map[string][]byte{"v1.2.0": assets})
 	cfg := testConfig(fg.srv.URL, fg.srv.URL)
 	cfg.Tools.Dir = t.TempDir()
-	t.Setenv("SKILLS_CACHE", t.TempDir())
+	t.Setenv("CES_CACHE", t.TempDir())
 	drv := newReleaseDriver(cfg)
 
 	u := demoUnit("1.2.0")
@@ -225,7 +225,7 @@ func TestReleaseApplyRejectsTamperedAsset(t *testing.T) {
 	fg := newFakeGitHub(t, map[string]map[string][]byte{"v1.2.0": assets})
 	cfg := testConfig(fg.srv.URL, fg.srv.URL)
 	cfg.Tools.Dir = t.TempDir()
-	t.Setenv("SKILLS_CACHE", t.TempDir())
+	t.Setenv("CES_CACHE", t.TempDir())
 	drv := newReleaseDriver(cfg)
 
 	u := demoUnit("1.2.0")
@@ -270,7 +270,7 @@ func TestReleaseApplyTarballWithTriple(t *testing.T) {
 	assets := map[string][]byte{assetName: tarBuf.Bytes(), "SHA256SUMS": sumsFor(map[string][]byte{assetName: tarBuf.Bytes()})}
 	fg := newFakeGitHub(t, map[string]map[string][]byte{"v2.0.0": assets})
 	cfg := testConfig(fg.srv.URL, fg.srv.URL)
-	t.Setenv("SKILLS_CACHE", t.TempDir())
+	t.Setenv("CES_CACHE", t.TempDir())
 	drv := newReleaseDriver(cfg)
 
 	u := Unit{
@@ -303,7 +303,7 @@ func TestToolSyncEndToEnd(t *testing.T) {
 		return map[string][]byte{name: bin, "SHA256SUMS": sumsFor(map[string][]byte{name: bin})}
 	}
 	fg := newFakeGitHub(t, map[string]map[string][]byte{"v1.0.0": mk("1.0.0"), "v2.0.0": mk("2.0.0")})
-	t.Setenv("SKILLS_CACHE", t.TempDir())
+	t.Setenv("CES_CACHE", t.TempDir())
 
 	root := t.TempDir()
 	cfgDir := filepath.Join(root, "config", "skills")

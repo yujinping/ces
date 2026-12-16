@@ -59,7 +59,7 @@ func (a *app) dest(name string) string {
 }
 
 func (a *app) tempDir() (string, error) {
-	dir, err := os.MkdirTemp("", "skills-")
+	dir, err := os.MkdirTemp("", "ces-")
 	if err != nil {
 		return "", err
 	}

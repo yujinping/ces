@@ -110,7 +110,7 @@ func cmdSyncSkills(args []string) int {
 		}
 	}()
 	newTemp := func() (string, error) {
-		d, terr := os.MkdirTemp("", "skills-")
+		d, terr := os.MkdirTemp("", "ces-")
 		if terr != nil {
 			return "", terr
 		}

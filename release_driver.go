@@ -20,7 +20,7 @@ import (
 
 // releaseDriver：GitHub Release 安装，精确版本（可升可降）。
 // Resolve 查 release → 选平台资产 → 用 sums 拿 sha256；
-// Apply 下载到 $SKILLS_CACHE/blobs/<sha256> 复用 → 校验 → 原子替换 → 备份旧版。
+// Apply 下载到 $CES_CACHE/blobs/<sha256> 复用 → 校验 → 原子替换 → 备份旧版。
 type releaseDriver struct {
 	api    string
 	mirror string
@@ -38,7 +38,7 @@ func newReleaseDriver(cfg config) *releaseDriver {
 }
 
 func blobCacheDir() string {
-	return filepath.Join(skillsCacheDir(), "blobs")
+	return filepath.Join(cesCacheDir(), "blobs")
 }
 
 type ghRelease struct {
@@ -196,7 +196,7 @@ func sumsLookup(body, name string) string {
 	return ""
 }
 
-// ensureBlob 把校验过的资产放进 $SKILLS_CACHE/blobs/<sha256>；命中即复用。
+// ensureBlob 把校验过的资产放进 $CES_CACHE/blobs/<sha256>；命中即复用。
 func (d *releaseDriver) ensureBlob(u Unit, art Artifact) (string, error) {
 	if err := os.MkdirAll(d.cache, 0o755); err != nil {
 		return "", err
@@ -534,7 +534,7 @@ func detectManager(path string) string {
 
 // writableDir 通过真建一个临时文件判断目录可写（比只看权限位可靠）。
 func writableDir(dir string) bool {
-	f, err := os.CreateTemp(dir, ".skillctl-write-test-*")
+	f, err := os.CreateTemp(dir, ".ces-write-test-*")
 	if err != nil {
 		return false
 	}

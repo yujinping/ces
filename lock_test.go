@@ -61,3 +61,11 @@ func TestLockRemove(t *testing.T) {
 		t.Fatal("不存在的条目不应报告移除")
 	}
 }
+
+func TestIgnoredNameSkipsCesStaging(t *testing.T) {
+	for _, name := range []string{".ces-new-123", ".ces-old"} {
+		if !ignoredName(name) {
+			t.Fatalf("%q 应被忽略", name)
+		}
+	}
+}
