@@ -1,4 +1,4 @@
-BIN := bin/skills
+BIN := bin/ces
 # 版本号以 git tag 为准（v0.1.2 -> 0.1.2），也可 make VERSION=0.1.3 覆盖。
 # 没有 tag（浅克隆、源码包、CI 未 fetch tags）时退到 0.0.1，绝不把 commit 推号当版本号。
 # 注意：main.go 里的默认值要跟 tag 一起改，go build 不经 ldflags 时用的就是它。
@@ -28,17 +28,17 @@ fmt:
 
 # 与 install.sh 保持一致，默认装到 ~/.local/bin。
 install: build
-	install -m 0755 $(BIN) "$(BIN_DIR)/skills"
-	@"$(BIN_DIR)/skills" --version
+	install -m 0755 $(BIN) "$(BIN_DIR)/ces"
+	@"$(BIN_DIR)/ces" --version
 
 release:
 	@mkdir -p dist
 	@for p in $(PLATFORMS); do \
 		os=$${p%/*}; arch=$${p#*/}; ext=""; \
 		if [ "$$os" = windows ]; then ext=.exe; fi; \
-		echo "构建 dist/skills-$$os-$$arch$$ext"; \
+		echo "构建 dist/ces-$$os-$$arch$$ext"; \
 		GOOS=$$os GOARCH=$$arch CGO_ENABLED=0 go build -trimpath \
-			-ldflags '$(LDFLAGS)' -o dist/skills-$$os-$$arch$$ext . || exit 1; \
+			-ldflags '$(LDFLAGS)' -o dist/ces-$$os-$$arch$$ext . || exit 1; \
 	done
 
 clean:

@@ -1,4 +1,4 @@
-module github.com/yujinping/skillctl
+module github.com/yujinping/ces
 
 go 1.26.0
 

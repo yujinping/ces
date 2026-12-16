@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# skills 端到端测试：add / update / sync（本地与远端），以及软链替换。
+# ces 端到端测试：add / update / sync（本地与远端），以及软链替换。
 set -u
 
-BIN="${BIN:-$(cd "$(dirname "$0")" && pwd)/bin/skills}"
-WORK="${WORK:-$(mktemp -d /tmp/skills-e2e.XXXXXX)}"
+BIN="${BIN:-$(cd "$(dirname "$0")" && pwd)/bin/ces}"
+WORK="${WORK:-$(mktemp -d /tmp/ces-e2e.XXXXXX)}"
 # 固定宿主 module cache：下面会把 HOME 改到临时目录，否则 Go 会去新 HOME 重新下载依赖。
 : "${GOMODCACHE:=$(go env GOMODCACHE)}"
 export GOMODCACHE
-export SKILLS_CACHE="$WORK/cache"
+export CES_CACHE="$WORK/cache"
 export HOME="$WORK/home"
 UP="$WORK/up"
 REPO="$WORK/repo"
@@ -65,7 +65,7 @@ say "构建"
 	exit 1
 }
 
-mkdir -p "$HOME/.config/skills" "$WORK"
+mkdir -p "$HOME/.config/ces" "$WORK"
 
 say "1. 集合站 add：只写 lock，不安装、不存仓库副本"
 skill "$UP/remote" remote "remote skill" r1
@@ -162,7 +162,7 @@ fi
 
 say "10. 消费端：从远端仓库 sync，无本地 clone"
 gitsave "$REPO" "author snapshot"
-cat >"$HOME/.config/skills/config.toml" <<EOF
+cat >"$HOME/.config/ces/config.toml" <<EOF
 [remote]
 repo = "file://$REPO"
 ref = "main"
@@ -254,7 +254,7 @@ rm -f "$WORK/empty/skills/good/SKILL.md"
 expect 0 "$BIN" update --root "$WORK/empty"
 [ -e "$WORK/empty/skills.lock.d/good.json" ] && fail "删掉 SKILL.md 后条目未移除"
 
-say "18. skills init + sync：新机器三步接入"
+say "18. ces init + sync：新机器三步接入"
 expect 0 "$BIN" init --repo "file://$REPO" --ref main --dir "$WORK/install-init" --machine e2e-mini --config "$WORK/init-config.toml"
 [ -f "$WORK/init-config.toml" ] || fail "init 未写配置"
 grep -q 'repo = "file://' "$WORK/init-config.toml" || fail "init 配置缺 repo"

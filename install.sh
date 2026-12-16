@@ -2,7 +2,7 @@
 # 安装 skills 最新 Release 到 ~/.local/bin（BIN_DIR 可覆盖）。
 set -eu
 
-REPO="yujinping/skillctl"
+REPO="yujinping/ces"
 BIN_DIR="${BIN_DIR:-$HOME/.local/bin}"
 
 os=$(uname -s | tr 'A-Z' 'a-z')
@@ -31,7 +31,7 @@ tag=$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" |
 	exit 1
 }
 
-asset="skills-$os-$arch"
+asset="ces-$os-$arch"
 base="https://github.com/$REPO/releases/download/$tag"
 tmp=$(mktemp)
 trap 'rm -f "$tmp"' EXIT
@@ -57,8 +57,8 @@ fi
 
 mkdir -p "$BIN_DIR"
 chmod +x "$tmp"
-mv "$tmp" "$BIN_DIR/skills"
-echo "已安装 $tag 到 $BIN_DIR/skills"
+mv "$tmp" "$BIN_DIR/ces"
+echo "已安装 $tag 到 $BIN_DIR/ces"
 
 case ":$PATH:" in
 *":$BIN_DIR:"*) ;;
