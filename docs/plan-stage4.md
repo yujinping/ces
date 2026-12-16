@@ -1,5 +1,7 @@
 # Stage 4 闭环 Implementation Plan
 
+> 历史文档：v0.4.0 及之前的命令名为 `skills`、仓库名 `skillctl`。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 补齐自更新、rollback、`skills init` 与自身登记，完成 tools 同步闭环并发布 v0.4.0。

@@ -1,5 +1,7 @@
 # plan：tools 同步实施计划
 
+> 历史文档：v0.4.0 及之前的命令名为 `skills`、仓库名 `skillctl`。
+
 状态：阶段 0–4 已完成。阶段 4 的细化任务见 `docs/plan-stage4.md`。
 
 对应 `docs/spec-tools.md`。基线 `v0.3.0`（单包 `package main`，约 3.2k 行，无新增第三方依赖，测试用 stdlib `httptest`）。

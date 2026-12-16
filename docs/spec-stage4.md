@@ -1,5 +1,7 @@
 # spec：阶段 4 —— 自更新、rollback 与闭环
 
+> 历史文档：v0.4.0 及之前的命令名为 `skills`、仓库名 `skillctl`。
+
 状态：已实现（见 `docs/plan-stage4.md`）· 2026-12-15 · 上游 `docs/spec-tools.md` / `docs/plan-tools.md`
 
 阶段 4 把 tools 同步的最后一环补齐：`skills` 自己也能被同一套锁管理，新机器三步接入，

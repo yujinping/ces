@@ -1,33 +1,35 @@
-# skills
+# ces
 
-把技能当**可锁定的清单**来管理：`skills.lock.d/<name>.json` 记录每个技能的来源与版本，
-作者机器改 lock 后自己用 git 提交推送；其他机器 `sync` 从仓库/官方源强制部署到安装目录。
-skills 不再承担 commit / push / rebase，git 的事归 git。
+Computer Environment Sync：把**技能**（`skills.lock.d/`）与 **CLI 工具**（`tools.lock.d/`）当可锁定的清单来管理。
+作者机器改 lock 后自己用 git 提交推送；其他机器 `ces sync` 把本机收敛到锁版本。
+`ces` 不承担 commit / push / rebase，git 的事归 git。
 
-仓库名仍是 `yujinping/skillctl`，可执行文件叫 `skills`。
+> v0.5.0 起命令名由 `skills` 改为 `ces`、仓库名由 `skillctl` 改为 `ces`；
+> `skills.lock.d/`、`tools.lock.d/`、`config/skills/config.toml` 等数据契约不变。
 
 ## 三种技能
 
 | 来源 | lock `source` | 内容在哪 | 谁更新 |
 | --- | --- | --- | --- |
-| `registry` | `"registry"` | 官方 git 仓库 `repo@commit:path` | `skills update` 解析上游 |
-| `builtin` | `"builtin"` | 本仓库 `skills/<name>` | `skills update` 刷新 hash |
-| `vendor` | 省略 / `"vendor"` | 本仓库 `skills/<name>`（上游副本） | `skills update` 更新副本 |
+| `registry` | `"registry"` | 官方 git 仓库 `repo@commit:path` | `ces update` 解析上游 |
+| `builtin` | `"builtin"` | 本仓库 `skills/<name>` | `ces update` 刷新 hash |
+| `vendor` | 省略 / `"vendor"` | 本仓库 `skills/<name>`（上游副本） | `ces update` 更新副本 |
 
-`skills.lock.d/` 是唯一清单（一技能一文件）；`skills sync` 只按它部署，不扫描、不猜测。
+`skills.lock.d/` 是唯一清单（一技能一文件）；`ces sync` 只按它部署，不扫描、不猜测。
 
 ## 安装
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/yujinping/skillctl/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/yujinping/ces/main/install.sh | sh
 # -> ~/.local/bin/skills
 ```
 
 或者从源码构建：
 
 ```bash
-make build                       # -> bin/skills
-go build -o ~/.local/bin/skills . # go install 的产物名仍是 skillctl，所以用 build
+make build                                    # -> bin/ces
+go install github.com/yujinping/ces@latest    # -> $(go env GOPATH)/bin/ces
+go build -o ~/.local/bin/ces .
 ```
 
 ## 作者机
@@ -35,10 +37,10 @@ go build -o ~/.local/bin/skills . # go install 的产物名仍是 skillctl，所
 ```bash
 # 第三方：从集合站索引登记，不存仓库副本
 # （需要 config/skills/config.toml 里有 [registry].index，或使用下面的 --repo）
-skills add handoff
+ces add handoff
 
 # 需要本地定制：在仓库保存副本
-skills add handoff --repo https://github.com/yujinping/handoff.git --vendor
+ces add handoff --repo https://github.com/yujinping/handoff.git --vendor
 
 # 自建技能：直接建目录
 mkdir -p skills/my-skill
@@ -50,7 +52,7 @@ description: 一句话说明。
 EOF
 
 # 刷新 lock：registry pin + builtin 条目 + vendor 副本
-skills update
+ces update
 
 # git 自己提交推送
 git add -A
@@ -58,14 +60,14 @@ git commit -m "chore(skills): 更新技能"
 git push
 
 # 部署到本机安装目录
-skills sync
+ces sync
 ```
 
 `update` 不碰安装目录；`sync` 不碰 lock。
 
 ## 消费机
 
-`~/.config/skills/config.toml`：
+`~/.config/ces/config.toml`：
 
 ```toml
 [remote]
@@ -79,7 +81,7 @@ dir = "~/.agents/skills"
 之后：
 
 ```bash
-skills sync
+ces sync
 ```
 
 `sync` 会：
@@ -93,7 +95,7 @@ skills sync
 
 ## 工具同步（tools.lock.d）
 
-CLI 工具与技能共用同一个仓库：`tools.lock.d/<id>.json` 一工具一文件，`skills sync` 把本机收敛到锁版本（可升可降）。
+CLI 工具与技能共用同一个仓库：`tools.lock.d/<id>.json` 一工具一文件，`ces sync` 把本机收敛到锁版本（可升可降）。
 
 | manager | 解析 | 安装 |
 | --- | --- | --- |
@@ -103,12 +105,12 @@ CLI 工具与技能共用同一个仓库：`tools.lock.d/<id>.json` 一工具一
 | `self` | 仓库 latest tag | 调 unit 里的 `self_update_cmd`（支持 `$VERSION/$OS/$ARCH/$TRIPLE` 模板） |
 
 ```bash
-skills tool adopt md2x --repo yujinping/md2x   # command -v → 归类 → 读版本 → 写锁；加 --check 只打印
-skills tool status [--json]                    # 期望/实际/manager/动作；drift 退出 1
-skills tool sync [--dry-run] [--prune]         # 收敛到锁版本；等价 skills sync --only tools
-skills tool upgrade [id...] [--version V]      # 只升不降；成功后写锁 + commit + push
-skills tool rollback <id> [--to V]             # 沿该锁文件的 git 历史退回上一版并同步
-skills self update [--check] [--version V]     # 自更新：skills-<os>-<arch> + checksums.txt
+ces tool adopt md2x --repo yujinping/md2x   # command -v → 归类 → 读版本 → 写锁；加 --check 只打印
+ces tool status [--json]                    # 期望/实际/manager/动作；drift 退出 1
+ces tool sync [--dry-run] [--prune]         # 收敛到锁版本；等价 ces sync --only tools
+ces tool upgrade [id...] [--version V]      # 只升不降；成功后写锁 + commit + push
+ces tool rollback <id> [--to V]             # 沿该锁文件的 git 历史退回上一版并同步
+ces self update [--check] [--version V]     # 自更新：ces-<os>-<arch> + checksums.txt
 ```
 
 `tools.lock.d/rust-anything.json` 示例：
@@ -130,36 +132,36 @@ skills self update [--check] [--version V]     # 自更新：skills-<os>-<arch> 
 }
 ```
 
-skills 自身也登记在同一套账里（在技能仓库执行 `skills tool adopt --manager self skills`）：
+`ces` 自身也登记在同一套账里（在技能仓库执行 `ces tool adopt --manager self ces`，生成 `tools.lock.d/ces.json`）：
 
 ```json
 {
   "kind": "tool",
-  "id": "skills",
+  "id": "ces",
   "manager": "self",
-  "source": { "repo": "yujinping/skillctl" },
-  "version": "0.4.0",
-  "install": { "cmd": "skills" },
-  "self_update_cmd": "skills self update --version $VERSION"
+  "source": { "repo": "yujinping/ces" },
+  "version": "0.5.0",
+  "install": { "cmd": "ces" },
+  "self_update_cmd": "ces self update --version $VERSION"
 }
 ```
 
 ### 新机器三步接入
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/yujinping/skillctl/main/install.sh | sh
-skills init --repo https://github.com/you/agents-skills.git
-skills sync
+curl -fsSL https://raw.githubusercontent.com/yujinping/ces/main/install.sh | sh
+ces init --repo https://github.com/you/agents-skills.git
+ces sync
 ```
 
-`skills init` 写 `~/.config/skills/config.toml`（remote + 机器名）；已有配置默认拒绝覆盖，加 `--force`。
-`[tools].self_update = daily|always` 时，`skills sync` 前会检查并自动更新 skills 自身（`SKILLS_NO_SELF_UPDATE=1` 关闭）。
+`ces init` 写 `~/.config/ces/config.toml`（remote + 机器名）；已有配置默认拒绝覆盖，加 `--force`。
+`[tools].self_update = daily|always` 时，`ces sync` 前会检查并自动更新 ces 自身（`CES_NO_SELF_UPDATE=1` 关闭）。
 
 ## 命令
 
 | 命令 | 作用 |
 | --- | --- |
-| `init` | 写 `~/.config/skills/config.toml`（remote + 机器名） |
+| `init` | 写 `~/.config/ces/config.toml`（remote + 机器名） |
 | `add` | 登记技能：集合站索引 / `--repo` / `--vendor` / `--existing` |
 | `update` | 刷新 lock：扫描 builtin、registry pin、vendor 副本；`--migrate` 把 vendor 转 registry |
 | `sync` | 按 lock 部署到安装目录并清理已移除的技能；`--from` 走远端，默认读配置 |
@@ -167,14 +169,14 @@ skills sync
 | `self` | 自更新：`self update [--check] [--version V]` |
 
 ```bash
-skills update --dry-run      # 看计划
-skills update --check        # 有变化退出 1（不写文件）
-skills update --migrate      # vendor -> registry，删除仓库副本（需 --yes）
-skills sync --dry-run        # 看部署计划
-skills sync --from URL       # 临时覆盖远端仓库
-skills sync --dir DIR        # 临时覆盖安装目录
-skills sync --no-prune       # 保留 lock 之外的已装技能
-skills update --jobs 9       # 并发数（默认按 CPU 数自动，1~9）
+ces update --dry-run      # 看计划
+ces update --check        # 有变化退出 1（不写文件）
+ces update --migrate      # vendor -> registry，删除仓库副本（需 --yes）
+ces sync --dry-run        # 看部署计划
+ces sync --from URL       # 临时覆盖远端仓库
+ces sync --dir DIR        # 临时覆盖安装目录
+ces sync --no-prune       # 保留 lock 之外的已装技能
+ces update --jobs 9       # 并发数（默认按 CPU 数自动，1~9）
 ```
 
 所有命令支持 `--root DIR`；`update` / `sync` 支持 `--json`。
@@ -211,7 +213,7 @@ skills update --jobs 9       # 并发数（默认按 CPU 数自动，1~9）
 ## 配置
 
 - 作者：`<repo>/config/skills/config.toml`
-- 消费：`~/.config/skills/config.toml`（`--config` > `SKILLS_CONFIG` > 默认）
+- 消费：`~/.config/ces/config.toml`（`--config` > `CES_CONFIG` > 默认）
 - 优先级：命令行参数 > 配置文件 > 内置默认值
 
 ```toml
@@ -229,11 +231,11 @@ ref  = "main"
 ## 注意
 
 - `sync` 是强制部署：直接改 `~/.agents/skills` 的内容会在下次 `sync` 被覆盖；要改请改仓库里的 `skills/<name>`，跑 `update` 再 `sync`。
-- `builtin` 的 `tree_hash` 由 `update` 维护；绕过 `skills update` 直接 git commit 可能导致 lock 与内容不一致，`sync` 会报错。
+- `builtin` 的 `tree_hash` 由 `update` 维护；绕过 `ces update` 直接 git commit 可能导致 lock 与内容不一致，`sync` 会报错。
 - `sync` 默认只清理“自己装过、且已不在 lock 里”的技能；首次运行或没有
   `.skills-manifest.json` 时只安装不删除，手工放的目录永远不动。
-- 私有 HTTPS 仓库请先配置 git credential helper；skills 不会交互式询问密码。
-- 镜像缓存在 `~/.cache/skills/mirrors`（`SKILLS_CACHE` 可覆盖），删除后会重建。
+- 私有 HTTPS 仓库请先配置 git credential helper；ces 不会交互式询问密码。
+- 镜像缓存在 `~/.cache/ces/mirrors`（`CES_CACHE` 可覆盖），删除后会重建。
 
 ## 文档
 
@@ -245,7 +247,7 @@ ref  = "main"
 ## 开发
 
 ```bash
-make build   # bin/skills
+make build   # bin/ces
 make e2e     # 本地 file:// 仓库跑完整场景
 make check   # vet + test + e2e
 make install # -> ~/.local/bin/skills

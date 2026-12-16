@@ -6,10 +6,10 @@
 
 **目标**
 
-1. 一台机器升级 CLI 后写入仓库并 push；其他机器一条 `skills sync` 收敛到**同一版本**（允许降级）。
+1. 一台机器升级 CLI 后写入仓库并 push；其他机器一条 `ces sync` 收敛到**同一版本**（允许降级）。
 2. 一个工具一个 JSON 文件，多机并发改不同工具时 git 不冲突。
 3. 新增一个工具（实例）**不写代码**；新增一种来源/管理器只加一个 driver。
-4. 单二进制、一次配置、自更新；新机器 `install.sh` + `skills init` + `skills sync` 三步到位。
+4. 单二进制、一次配置、自更新；新机器 `install.sh` + `ces init` + `ces sync` 三步到位。
 5. 技能同步行为不变：`skills.lock.d/<name>.json`（一技能一文件）仍是技能的唯一清单，`config.toml` 仍是"装到哪、怎么启用"。
 
 **非目标（本版明确不做）**
@@ -107,14 +107,14 @@ driver 注册表按 `manager` 取；`kind` 决定走哪张表。`ApplyOpts` 至�
 ## 4. 命令
 
 ```bash
-skills init [--repo URL]                 # 写 ~/.config/skills/config.toml（remote + 机器名）
-skills tool adopt <cmd> [--repo R] [--manager M] [--check]
-skills tool upgrade [id...] [--version V] [--no-push] [--dry-run]
-skills tool sync [id...] [--dry-run] [--prune]
-skills tool status [--json]
-skills tool rollback <id> [--to V]
-skills sync [--only all|skills|tools]    # 默认 all；tools.lock.d/ 不存在时等价于 skills
-skills self update [--check]
+ces init [--repo URL]                 # 写 ~/.config/ces/config.toml（remote + 机器名）
+ces tool adopt <cmd> [--repo R] [--manager M] [--check]
+ces tool upgrade [id...] [--version V] [--no-push] [--dry-run]
+ces tool sync [id...] [--dry-run] [--prune]
+ces tool status [--json]
+ces tool rollback <id> [--to V]
+ces sync [--only all|skills|tools]    # 默认 all；tools.lock.d/ 不存在时等价于 skills
+ces self update [--check]
 ```
 
 `adopt`：`command -v` → 解析真实路径 → 归类 manager → 读 `--version` → 生成 `tools.lock.d/<id>.json`；能推断 repo 就填，
@@ -124,12 +124,12 @@ skills self update [--check]
 
 **upgrade**：只升不降。`Resolve` 最新 → `Plan`；已是目标版本直接退出 0；成功后写 `tools.lock.d/<id>.json`、
 `git pull --rebase --autostash` → commit（`chore(tools): bump <id> <from> -> <to>`）→ push。
-push 失败**不丢状态**：提交留在本地，写 `.skillctl/pending/<id>.json`，退出码非 0 并提示下次 `sync` 重试。
+push 失败**不丢状态**：提交留在本地，写 `.git/ces-pending/<id>.json`，退出码非 0 并提示下次 `sync` 重试。
 `--no-push` 只本地提交不推。
 
 **sync**：目标是"磁盘 = lock"，**允许降级**（与 upgrade 的分界线）。逐工具 `Probe` → 版本相同跳过；
 不同则 `Apply` 到 `version` 指定值；`Verify` 失败自动回滚并报错。并发沿用 `resolveJobs`（≤9），
-下载按 sha256 存 `$SKILLS_CACHE/blobs/<sha256>` 复用。默认**不卸载** lock 之外的已装工具，`--prune` 才删
+下载按 sha256 存 `$CES_CACHE/blobs/<sha256>` 复用。默认**不卸载** lock 之外的已装工具，`--prune` 才删
 （且只删 manifest 记录的、由本工具装过的）。
 
 **status**：表格 期望/实际/manager/动作；有 drift 退出 1，全一致 0；`--json` 供脚本消费。
@@ -149,7 +149,7 @@ push 失败**不丢状态**：提交留在本地，写 `.skillctl/pending/<id>.j
 ## 7. 配置与环境变量
 
 ```toml
-# ~/.config/skills/config.toml
+# ~/.config/ces/config.toml
 [machine]
 name = "mac-mini"
 
@@ -161,19 +161,19 @@ mirror = ""                 # 可选：https://gh.catmak.name/https://github.com
 self_update = "daily"       # off | daily | always
 ```
 
-环境变量（优先级更高，测试用）：`SKILLS_GH_API`、`SKILLS_GH_MIRROR`、`SKILLS_NO_SELF_UPDATE`、`SKILLS_CACHE`。
+环境变量（优先级更高，测试用）：`CES_GH_API`、`CES_GH_MIRROR`、`CES_NO_SELF_UPDATE`、`CES_CACHE`。
 
 ## 8. 自更新
 
-`skills self update`：读 `yujinping/skillctl` 最新 release → 下载 `skills-<os>-<arch>` → 用 `checksums.txt`
+`ces self update`：读 `yujinping/ces` 最新 release → 下载 `ces-<os>-<arch>` → 用 `checksums.txt`
 校验 sha256 → 原子替换自身 → `exec` 新进程重跑原命令；`--check` 只查不下载（有更新退出 1），`--version V` 锁定版本（也支持降级）。
-`self_update=daily|always` 时 `sync` 顺带检查（`daily` 24h 缓存，`SKILLS_NO_SELF_UPDATE=1` 关闭，`--dry-run` 不触发），失败只告警不阻断。
-`skills` 自己也登记在 `tools.lock.d/skills.json`（`skills tool adopt --manager self skills` 生成），与其他工具同一套账。
+`self_update=daily|always` 时 `sync` 顺带检查（`daily` 24h 缓存，`CES_NO_SELF_UPDATE=1` 关闭，`--dry-run` 不触发），失败只告警不阻断。
+`ces` 自己也登记在 `tools.lock.d/ces.json`（`ces tool adopt --manager self ces` 生成），与其他工具同一套账。
 
 ## 9. 兼容与发布
 
 - 无 `tools.lock.d/` 目录的仓库行为与 v0.3.0 完全一致（回归测试必须覆盖）。
-- `skills sync` 默认 `--only all`：有 `tools.lock.d/` 才装工具，没有就短路等价于 skills。
+- `ces sync` 默认 `--only all`：有 `tools.lock.d/` 才装工具，没有就短路等价于 skills。
 - 发布 `v0.4.0`；`install.sh` 与 release 流水线不变。
 
 ## 10. 验收标准
