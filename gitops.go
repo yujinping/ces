@@ -287,7 +287,7 @@ func (g *gitRunner) archive(repo, commit, subPath, destDir string) error {
 			msg = err.Error()
 		}
 		if strings.Contains(msg, "not a valid object name") || strings.Contains(msg, "did not match") {
-			return fmt.Errorf("导出 %s@%s 失败: 上游路径 %q 不存在（可能被改名或删除），可用 skills add --path <新目录> 重新登记", repo, commit, subPath)
+			return fmt.Errorf("导出 %s@%s 失败: 上游路径 %q 不存在（可能被改名或删除），可用 ces add --path <新目录> 重新登记", repo, commit, subPath)
 		}
 		return fmt.Errorf("导出 %s@%s 失败: %s", repo, commit, msg)
 	}

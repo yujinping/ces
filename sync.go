@@ -319,7 +319,7 @@ func cmdSyncSkills(args []string) int {
 				fmt.Printf("已清理 %d 个不在 lock 中的技能: %s\n", len(pruned), strings.Join(pruned, ", "))
 			}
 			if failed {
-				fmt.Printf("失败 %d 个，见上方错误；修好后重跑 skills sync\n", len(results)-installed)
+				fmt.Printf("失败 %d 个，见上方错误；修好后重跑 ces sync\n", len(results)-installed)
 			}
 		} else if len(pruned) > 0 {
 			fmt.Printf("将清理 %d 个不在 lock 中的技能: %s\n", len(pruned), strings.Join(pruned, ", "))

@@ -9,7 +9,7 @@ import (
 // （见 docs/plan-tools.md：tools/ 锁、release driver、tool sync/status/upgrade）。
 func cmdTool(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "用法: skills tool sync|status|upgrade|adopt|rollback [...]")
+		fmt.Fprintln(os.Stderr, "用法: ces tool sync|status|upgrade|adopt|rollback [...]")
 		return 2
 	}
 	sub, rest := args[0], args[1:]

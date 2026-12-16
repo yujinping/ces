@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	selfUpdateRepo      = "yujinping/skillctl"
+	selfUpdateRepo      = "yujinping/ces"
 	selfUpdateChecksums = "checksums.txt"
 	selfUpdateCacheFile = "self-update.json"
 )
@@ -43,7 +43,7 @@ type selfUpdateRequest struct {
 }
 
 func selfUpdateAssetName(goos, goarch string) string {
-	name := "skills-" + goos + "-" + goarch
+	name := "ces-" + goos + "-" + goarch
 	if goos == "windows" {
 		name += ".exe"
 	}
@@ -216,7 +216,7 @@ func runSelfUpdate(req selfUpdateRequest) int {
 	if req.JSON {
 		printJSON(info)
 	} else {
-		fmt.Printf("已更新 skills %s -> %s\n", version, info.Latest)
+		fmt.Printf("已更新 ces %s -> %s\n", version, info.Latest)
 	}
 	if !req.NoExec && runtime.GOOS != "windows" {
 		if rerr := reexecSelf(exe, os.Args); rerr != nil {
@@ -291,7 +291,7 @@ func autoSelfUpdate(cfg config, exe string, now time.Time) bool {
 	}
 	info, err := resolveSelfUpdate(cfg, version, "")
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "提示: 检查 skills 更新失败: %v\n", err)
+		fmt.Fprintf(os.Stderr, "提示: 检查 ces 更新失败: %v\n", err)
 		writeSelfUpdateCache(selfUpdateCache{CheckedAt: now.Format(time.RFC3339)})
 		return false
 	}
@@ -300,12 +300,12 @@ func autoSelfUpdate(cfg config, exe string, now time.Time) bool {
 		return false
 	}
 	if err := applySelfUpdate(exe, info, nil); err != nil {
-		fmt.Fprintf(os.Stderr, "提示: 自动更新 skills 失败: %v\n", err)
+		fmt.Fprintf(os.Stderr, "提示: 自动更新 ces 失败: %v\n", err)
 		writeSelfUpdateCache(selfUpdateCache{CheckedAt: now.Format(time.RFC3339), Latest: info.Latest})
 		return false
 	}
 	writeSelfUpdateCache(selfUpdateCache{CheckedAt: now.Format(time.RFC3339), Latest: info.Latest})
-	fmt.Fprintf(os.Stderr, "提示: 已自动更新 skills %s -> %s，用新版本继续\n", version, info.Latest)
+	fmt.Fprintf(os.Stderr, "提示: 已自动更新 ces %s -> %s，用新版本继续\n", version, info.Latest)
 	return true
 }
 
@@ -357,7 +357,7 @@ func cmdSelfUpdate(args []string) int {
 		return 2
 	}
 	if fs.NArg() != 0 {
-		return fail(fmt.Errorf("用法: skills self update [--check] [--version V] [--json]"))
+		return fail(fmt.Errorf("用法: ces self update [--check] [--version V] [--json]"))
 	}
 	return runSelfUpdate(selfUpdateRequest{Check: *check, Version: *want, Config: *cfgPath, JSON: *jsonOut})
 }

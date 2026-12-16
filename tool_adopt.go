@@ -32,7 +32,7 @@ func cmdToolAdopt(args []string) int {
 		return 2
 	}
 	if fs.NArg() != 1 {
-		return fail(fmt.Errorf("用法: skills tool adopt <cmd> [--repo R] [--manager M] [--check]"))
+		return fail(fmt.Errorf("用法: ces tool adopt <cmd> [--repo R] [--manager M] [--check]"))
 	}
 	cmdName := strings.TrimSpace(fs.Arg(0))
 	if !nameRe.MatchString(cmdName) {
@@ -102,13 +102,13 @@ func cmdToolAdopt(args []string) int {
 		if repo == "" {
 			repo = inferRepoFromOutput(real)
 		}
-		// skills 登记自身：仓库与官方自更新命令有确定默认值，闭环不需要手写参数。
-		if cmdName == "skills" {
+		// ces 登记自身：仓库与官方自更新命令有确定默认值，闭环不需要手写参数。
+		if cmdName == "ces" {
 			if repo == "" {
 				repo = selfUpdateRepo
 			}
 			if strings.TrimSpace(*selfUpdateCmd) == "" {
-				u.SelfUpdateCmd = "skills self update --version $VERSION"
+				u.SelfUpdateCmd = "ces self update --version $VERSION"
 			}
 		}
 		u.Source.Repo = repo

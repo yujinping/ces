@@ -69,7 +69,7 @@ func readRegistrySource(src, root string) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		req.Header.Set("User-Agent", "skills/"+version)
+		req.Header.Set("User-Agent", "ces/"+version)
 		resp, err := client.Do(req)
 		if err != nil {
 			return nil, fmt.Errorf("拉取技能集合站索引 %s 失败: %w", src, err)

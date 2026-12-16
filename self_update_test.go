@@ -39,13 +39,13 @@ func selfReleaseFixture(version string, bin []byte) map[string]map[string][]byte
 }
 
 func TestSelfUpdateAssetName(t *testing.T) {
-	if got := selfUpdateAssetName("darwin", "arm64"); got != "skills-darwin-arm64" {
+	if got := selfUpdateAssetName("darwin", "arm64"); got != "ces-darwin-arm64" {
 		t.Fatalf("darwin arm64 资产名不对: %q", got)
 	}
-	if got := selfUpdateAssetName("linux", "amd64"); got != "skills-linux-amd64" {
+	if got := selfUpdateAssetName("linux", "amd64"); got != "ces-linux-amd64" {
 		t.Fatalf("linux amd64 资产名不对: %q", got)
 	}
-	if got := selfUpdateAssetName("windows", "amd64"); got != "skills-windows-amd64.exe" {
+	if got := selfUpdateAssetName("windows", "amd64"); got != "ces-windows-amd64.exe" {
 		t.Fatalf("windows amd64 资产名不对: %q", got)
 	}
 }

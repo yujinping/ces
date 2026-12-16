@@ -1,4 +1,4 @@
-// skills 管理技能清单：lock 入库、update 刷新、sync 部署到安装目录。
+// ces 管理技能与 CLI 工具的清单：lock 入库、update 刷新、sync 部署到安装目录。
 package main
 
 import (
@@ -12,16 +12,16 @@ import (
 // make / CI 构建时再用 -ldflags -X main.version=... 覆盖。
 var version = "0.4.0"
 
-const usageText = `skills — 技能同步（lock 入库、update 刷新、sync 部署）
+const usageText = `ces — 计算机环境同步（技能 + CLI 工具，lock 入库、update 刷新、sync 部署）
 
 用法:
-  skills init   [--repo URL] [--ref REF] [--dir DIR] [--machine NAME] [--config FILE] [--force]
-  skills add    <技能> [--repo URL] [--registry URL] [--ref REF] [--path DIR] [--commit SHA] [--vendor] [--existing] [--force]
-  skills update [--dry-run] [--merge] [--to REF] [--migrate] [--yes] [--check] [--jobs N] [技能...]
-  skills sync   [--dry-run] [--from URL] [--ref REF] [--dir DIR] [--config FILE] [--jobs N] [--no-prune] [--only all|skills|tools]
-  skills tool   sync|status|upgrade|adopt|rollback [...]
-  skills self   update [--check] [--version V] [--json]
-  skills version | help
+  ces init   [--repo URL] [--ref REF] [--dir DIR] [--machine NAME] [--config FILE] [--force]
+  ces add    <技能> [--repo URL] [--registry URL] [--ref REF] [--path DIR] [--commit SHA] [--vendor] [--existing] [--force]
+  ces update [--dry-run] [--merge] [--to REF] [--migrate] [--yes] [--check] [--jobs N] [技能...]
+  ces sync   [--dry-run] [--from URL] [--ref REF] [--dir DIR] [--config FILE] [--jobs N] [--no-prune] [--only all|skills|tools]
+  ces tool   sync|status|upgrade|adopt|rollback [...]
+  ces self   update [--check] [--version V] [--json]
+  ces version | help
 
 通用参数:
   --root DIR  仓库根（默认从当前目录向上查找 skills.lock.d/ 或 .git + skills/）
@@ -38,10 +38,10 @@ const usageText = `skills — 技能同步（lock 入库、update 刷新、sync 
   没有 skills/ 目录时跳过清理，避免只签出 lock 的仓库误删。
   update / sync 默认按 CPU 数自动并发（最多 9 路，--jobs 可显式指定 1~9），
   进度按实际开始顺序打到 stderr。
-  tools.lock.d/ 是 CLI 工具清单（一工具一文件），skills tool sync 按它装精确版本（可升可降）；
-  skills sync 默认 --only all，两边都同步（两把锁都没有时等价于只同步技能）。
-  skills self update 从 GitHub release 校验并原子替换自身；[tools].self_update=daily 时 sync 前会检查。
-  skills tool rollback <id> 沿该锁文件的 git 历史退回上一版并同步。新机器：install.sh → init → sync。
+  tools.lock.d/ 是 CLI 工具清单（一工具一文件），ces tool sync 按它装精确版本（可升可降）；
+  ces sync 默认 --only all，两边都同步（两把锁都没有时等价于只同步技能）。
+  ces self update 从 GitHub release 校验并原子替换自身；[tools].self_update=daily 时 sync 前会检查。
+  ces tool rollback <id> 沿该锁文件的 git 历史退回上一版并同步。新机器：install.sh → init → sync。
 `
 
 func main() {
@@ -68,7 +68,7 @@ func run(args []string) int {
 	case "self":
 		return cmdSelf(rest)
 	case "version", "-v", "--version":
-		fmt.Printf("skills %s\n", version)
+		fmt.Printf("ces %s\n", version)
 		return 0
 	case "help", "-h", "--help":
 		fmt.Print(usageText)

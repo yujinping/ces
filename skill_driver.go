@@ -94,7 +94,7 @@ func (d *skillDriver) Verify(u Unit) error {
 		return fmt.Errorf("安装后校验失败: %w", err)
 	}
 	if state.Hash != u.Version {
-		return fmt.Errorf("安装后内容与 lock 不一致（lock %s，实际 %s）；先运行 skills update", shortSHA(u.Version), shortSHA(state.Hash))
+		return fmt.Errorf("安装后内容与 lock 不一致（lock %s，实际 %s）；先运行 ces update", shortSHA(u.Version), shortSHA(state.Hash))
 	}
 	return nil
 }
@@ -131,11 +131,11 @@ func (d *skillDriver) materialize(e Entry) (string, error) {
 	default:
 		src := d.app.dest(e.Name)
 		if !isDir(src) {
-			return "", fmt.Errorf("源目录不存在: %s（先运行 skills update 修复 builtin，或检查 vendor 目录）", src)
+			return "", fmt.Errorf("源目录不存在: %s（先运行 ces update 修复 builtin，或检查 vendor 目录）", src)
 		}
 		if e.builtin() {
 			if err := verifyTree(src, e); err != nil {
-				return "", fmt.Errorf("%v（先运行 skills update）", err)
+				return "", fmt.Errorf("%v（先运行 ces update）", err)
 			}
 		}
 		return src, nil
@@ -173,7 +173,7 @@ func verifyTree(dir string, e Entry) error {
 		return fmt.Errorf("计算目录哈希失败: %w", err)
 	}
 	if state.Hash != e.TreeHash {
-		return fmt.Errorf("内容与 lock 不一致（lock %s，实际 %s）；先运行 skills update", shortSHA(e.TreeHash), shortSHA(state.Hash))
+		return fmt.Errorf("内容与 lock 不一致（lock %s，实际 %s）；先运行 ces update", shortSHA(e.TreeHash), shortSHA(state.Hash))
 	}
 	return nil
 }

@@ -31,7 +31,7 @@ func cmdAdd(args []string) int {
 		return 2
 	}
 	if fs.NArg() != 1 {
-		fmt.Fprintln(os.Stderr, "用法: skills add <技能> [--repo URL] [--registry URL] [--ref REF] [--path DIR] [--commit SHA] [--vendor] [--existing] [--force]")
+		fmt.Fprintln(os.Stderr, "用法: ces add <技能> [--repo URL] [--registry URL] [--ref REF] [--path DIR] [--commit SHA] [--vendor] [--existing] [--force]")
 		return 2
 	}
 	name := fs.Arg(0)
@@ -59,7 +59,7 @@ func cmdAdd(args []string) int {
 			return fail(fmt.Errorf("%s 是自建技能（builtin），不能用 add 改来源；直接改 skills/ 后跑 update", name))
 		}
 		if oldRemote != remote {
-			return fail(fmt.Errorf("%s 已登记为另一种来源；vendor 转 registry 请用 skills update --migrate", name))
+			return fail(fmt.Errorf("%s 已登记为另一种来源；vendor 转 registry 请用 ces update --migrate", name))
 		}
 	}
 

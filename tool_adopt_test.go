@@ -139,26 +139,26 @@ func TestAdoptCheckPrintsJSON(t *testing.T) {
 	}
 }
 
-func TestAdoptSkillsDefaultsSelfUpdate(t *testing.T) {
+func TestAdoptCesDefaultsSelfUpdate(t *testing.T) {
 	binDir := t.TempDir()
-	writeExecutable(t, filepath.Join(binDir, "skills"), `echo "skills 0.4.0"`)
+	writeExecutable(t, filepath.Join(binDir, "ces"), `echo "ces 0.5.0"`)
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	root := t.TempDir()
-	if code := cmdToolAdopt([]string{"--root", root, "--manager", "self", "skills"}); code != 0 {
-		t.Fatalf("adopt skills 退出码 %d", code)
+	if code := cmdToolAdopt([]string{"--root", root, "--manager", "self", "ces"}); code != 0 {
+		t.Fatalf("adopt ces 退出码 %d", code)
 	}
 	units, err := loadToolsDir(root)
 	if err != nil || len(units) != 1 {
-		t.Fatalf("未生成 skills 锁: %v %+v", err, units)
+		t.Fatalf("未生成 ces 锁: %v %+v", err, units)
 	}
 	u := units[0]
-	if u.Manager != "self" || u.Source.Repo != "yujinping/skillctl" {
-		t.Fatalf("skills 默认 repo/manager 不对: %+v", u)
+	if u.ID != "ces" || u.Manager != "self" || u.Source.Repo != "yujinping/ces" {
+		t.Fatalf("ces 默认字段不对: %+v", u)
 	}
-	if u.SelfUpdateCmd != "skills self update --version $VERSION" {
-		t.Fatalf("skills 默认 self_update_cmd 不对: %q", u.SelfUpdateCmd)
+	if u.SelfUpdateCmd != "ces self update --version $VERSION" {
+		t.Fatalf("ces 默认 self_update_cmd 不对: %q", u.SelfUpdateCmd)
 	}
-	if u.Version != "0.4.0" || u.Install.Cmd != "skills" {
-		t.Fatalf("skills 字段不对: %+v", u)
+	if u.Version != "0.5.0" || u.Install.Cmd != "ces" {
+		t.Fatalf("ces 字段不对: %+v", u)
 	}
 }

@@ -21,7 +21,7 @@ func cmdToolRollback(args []string) int {
 		return 2
 	}
 	if fs.NArg() != 1 {
-		return fail(fmt.Errorf("用法: skills tool rollback <id> [--to V] [--dry-run]"))
+		return fail(fmt.Errorf("用法: ces tool rollback <id> [--to V] [--dry-run]"))
 	}
 	id := strings.TrimSpace(fs.Arg(0))
 	if !nameRe.MatchString(id) {

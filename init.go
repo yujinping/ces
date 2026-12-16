@@ -26,7 +26,7 @@ func cmdInit(args []string) int {
 		return 2
 	}
 	if fs.NArg() != 0 {
-		return fail(fmt.Errorf("用法: skills init [--repo URL] [--ref REF] [--dir DIR] [--machine NAME]"))
+		return fail(fmt.Errorf("用法: ces init [--repo URL] [--ref REF] [--dir DIR] [--machine NAME]"))
 	}
 
 	path := strings.TrimSpace(*cfgPath)

@@ -63,7 +63,7 @@ func cmdToolSync(args []string) int {
 	fs := flag.NewFlagSet("tool sync", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	root, jsonOut := commonFlags(fs)
-	fs.String("only", "tools", "同步范围（与 skills sync 共用，忽略）")
+	fs.String("only", "tools", "同步范围（与 ces sync 共用，忽略）")
 	fs.String("from", "", "（工具同步不使用）")
 	fs.String("ref", "", "（工具同步不使用）")
 	fs.Bool("no-prune", false, "（工具同步不使用）")
