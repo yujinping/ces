@@ -52,7 +52,7 @@
 | `kind` | 是 | 现在只有 `tool`；未来 `files`、`service` 等 |
 | `id` | 是 | 与文件名一致，`[a-z0-9][a-z0-9-]*` |
 | `manager` | 是 | `release` / `npm` / `brew` / `self`，决定用哪个 driver |
-| `source` | 是 | 解析器需要的定位信息；`release` 用 repo+tag/asset/sums 模板 |
+| `source` | 是 | 解析器需要的定位信息；`release` 用 repo+tag/asset/sums 模板（`sums` 可省略，改用 GitHub API asset digest） |
 | `version` | 是 | **期望版本，全局唯一**（不做按机器的版本分叉） |
 | `artifacts` | 否 | 按平台键 `os-arch`（`darwin-amd64`、`linux-arm64`）存产物名与 sha256 |
 | `install` | 是 | 命令名与安装目录（`dir` 省略时用 `[tools].dir`） |
@@ -98,7 +98,7 @@ driver 注册表按 `manager` 取；`kind` 决定走哪张表。`ApplyOpts` 至�
 
 | manager | 解析 | 安装 | 精确版本 |
 | --- | --- | --- | --- |
-| `release` | `github.com/<repo>/releases/latest` 跳转取 tag（指定版本走 tag 模板），不调 API；`asset`/`sums` 模板展开 `$VERSION`/`$OS`/`$ARCH`/`$TRIPLE` | 下载 → `sums` 校验 → 原子替换（备份 `<cmd>.bak-<老版本>`） | 是 |
+| `release` | `github.com/<repo>/releases/latest` 跳转取 tag（指定版本走 tag 模板）；`asset`/`sums` 模板展开 `$VERSION`/`$OS`/`$ARCH`/`$TRIPLE`；`sums` 为空时用 API asset digest | 下载 → sha256 校验 → 原子替换（备份 `<cmd>.bak-<老版本>`） | 是 |
 | `npm` | `npm view <pkg> dist-tags.latest` / 指定版本 | `npm i -g <pkg>@<version>` | 是 |
 | `brew` | `brew info --json` | **不替换**；`upgrade` 提示 `brew upgrade`，`sync` 记 drift | 否（标 `blocked: managed`） |
 | `self` | 约定仓库 tag | 调 `self_update_cmd` 官方更新命令（支持 `$VERSION` 模板） | 视工具 |
@@ -119,8 +119,7 @@ ces sync [--only all|skills|tools]    # 默认 all；tools.lock.d/ 不存在时�
 ces self update [--check]
 ```
 
-`adopt`：`command -v` → 解析真实路径 → 归类 manager → 读 `--version` → 生成 `tools.lock.d/<id>.json`；能推断 repo 就填，
-推不出就让用户补 `--repo`。`--check` 只打印将生成的 JSON。
+`adopt`：`command -v` → 解析真实路径 → 归类 manager → 读 `--version` → 生成 `tools.lock.d/<id>.json`；未给 `--repo` 时从 `--version` 输出或二进制中的 GitHub 地址推断仓库，tag 支持带前缀的 semver（如 `rust-v1.2.3`）。`release` 工具命令不在 `[tools].dir` 时记录实际安装目录；推不出 repo 才让用户补 `--repo`。`--check` 只打印将生成的 JSON。
 
 ## 5. 语义（必须实现成这样）
 

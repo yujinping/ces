@@ -1,282 +1,100 @@
 # ces
 
-Computer Environment Sync：把**技能**（`skills.lock.d/`）与 **CLI 工具**（`tools.lock.d/`）当可锁定的清单来管理。
-作者机器改 lock 后自己用 git 提交推送；其他机器 `ces sync` 把本机收敛到锁版本。
-`ces` 不承担 commit / push / rebase，git 的事归 git。
+ces 由两个组件组成：
 
-> v0.5.0 起命令名由 `skills` 改为 `ces`、仓库名由 `skillctl` 改为 `ces`；
-> `skills.lock.d/`、`tools.lock.d/`、`config/skills/config.toml` 等数据契约不变。
+- **ces-cli**：轻量同步 agent。配置服务端地址和设备 token，执行 `ces sync` 把本机工具收敛到服务端期望状态。
+- **ces-server**：控制面和管理后台。管理工具与版本、自动检查上游发布、绑定机器、记录漂移和同步结果。
 
-## 三种技能
+客户端不再读取 Git 仓库，不维护 `tools.lock.d/` 或 `skills.lock.d/`，也不提供工具发布和回滚命令。版本登记、自动升级目标、回滚策略全部由服务端决定；客户端只负责本机探测、安全安装和回报。
 
-| 来源 | lock `source` | 内容在哪 | 谁更新 |
-| --- | --- | --- | --- |
-| `registry` | `"registry"` | 官方 git 仓库 `repo@commit:path` | `ces update` 解析上游 |
-| `builtin` | `"builtin"` | 本仓库 `skills/<name>` | `ces update` 刷新 hash |
-| `vendor` | 省略 / `"vendor"` | 本仓库 `skills/<name>`（上游副本） | `ces update` 更新副本 |
+## 构建
 
-`skills.lock.d/` 是唯一清单（一技能一文件）；`ces sync` 只按它部署，不扫描、不猜测。
-
-## 安装
+需要 Go 1.26 和 pnpm：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/yujinping/ces/main/install.sh | sh
-# -> /usr/local/bin/ces（无写权限时设 BIN_DIR=~/.local/bin）
+make build          # bin/ces、bin/ces-server，并先构建嵌入的管理后台
+make test           # Go 测试
+make test-web       # Vitest + jsdom 页面功能测试
+make check          # vet + Go 测试 + 页面测试
 ```
 
-或者从源码构建：
+安装到 `/usr/local/bin`：
 
 ```bash
-make build                                    # -> bin/ces
-go install github.com/yujinping/ces@latest    # -> $(go env GOPATH)/bin/ces
-go build -o /usr/local/bin/ces .
+make install-cli
+make install-server
 ```
 
-## 作者机
+默认安装路径为 `/usr/local/bin`，可通过 `BIN_DIR` 覆盖。
+
+## 启动服务端
+
+首次初始化会创建 SQLite 数据库和权限为 `0600` 的管理员 token 文件，token 只保存哈希：
 
 ```bash
-# 第三方：从集合站索引登记，不存仓库副本
-# （需要 config/skills/config.toml 里有 [registry].index，或使用下面的 --repo）
-ces add handoff
+bin/ces-server init --db ~/.local/state/ces-server/ces.db \
+  --admin-token-file ~/.config/ces-server/admin.token
 
-# 需要本地定制：在仓库保存副本
-ces add handoff --repo https://github.com/yujinping/handoff.git --vendor
-
-# 自建技能：直接建目录
-mkdir -p skills/my-skill
-cat >skills/my-skill/SKILL.md <<'EOF'
----
-name: my-skill
-description: 一句话说明。
----
-EOF
-
-# 刷新 lock：registry pin + builtin 条目 + vendor 副本
-ces update
-
-# git 自己提交推送
-git add -A
-git commit -m "chore(skills): 更新技能"
-git push
-
-# 部署到本机安装目录
-ces sync
+bin/ces-server serve --addr 127.0.0.1:8080 \
+  --db ~/.local/state/ces-server/ces.db \
+  --admin-token-file ~/.config/ces-server/admin.token
 ```
 
-`update` 不碰安装目录；`sync` 不碰 lock。
+默认监听回环地址；对外提供时配置 HTTPS 反向代理。管理后台由 Go `embed` 内嵌在二进制中，运行时不依赖 Node.js。
 
-## 消费机
+服务端使用 SQLite 作为唯一数据库，启用 WAL、外键和版本化 migration。v1 目标是单机单进程部署，不引入 PostgreSQL、Redis 或独立任务队列。
 
-`~/.config/ces/config.toml`：
+服务端 discover 访问 GitHub、npm、Homebrew 时遵循进程环境变量 `HTTPS_PROXY`、`HTTP_PROXY`、`NO_PROXY`（标准 Go 语义，支持 `http://`、`https://`、`socks5://` 代理）。服务器所在网络不能直连 GitHub 时，例如：
+
+```bash
+HTTPS_PROXY=http://127.0.0.1:7897 bin/ces-server serve --addr 127.0.0.1:8080 \
+  --db ~/.local/state/ces-server/ces.db \
+  --admin-token-file ~/.config/ces-server/admin.token
+```
+
+代理只改变出站连接路径，不放松 discover 的 SSRF 校验：目标域名仍须在服务端解析为公网地址（Clash fake-ip 返回的 `198.18.0.0/15` 会被拒绝，需把域名加入 `fake-ip-filter` 或使用真实 DNS）。
+
+## 配置客户端
+
+配置文件位于 `~/.config/ces/config.toml`：
 
 ```toml
-[repository]
-repo = "https://github.com/you/agents-skills.git"
-ref  = "main"
-
-[workspace]
-root = "~/workspace/agents-skills" # 仅本地编辑使用
-
-[install]
-dir = "~/.agents/skills"
-```
-
-之后：
-
-```bash
-ces sync
-```
-
-`sync` 会：
-
-- 从远端 `ref` 读 `skills.lock.d/`，按 lock 拉取；
-- `builtin` / `vendor` 从同一个远端快照取，`registry` 从官方仓库取；
-- **强制覆盖**安装目录：被管控的技能如果是软链，删除软链，写真实目录；
-- **默认清理**：删除“上次由 `sync` 装过、但已不在 lock 里”的技能（靠安装目录的
-  `.skills-manifest.json` 记录）；手工放进安装目录的目录不动，`--no-prune` 可关闭；
-- 不合并、不备份。
-
-## 工具同步（tools.lock.d）
-
-CLI 工具与技能共用同一个仓库：`tools.lock.d/<id>.json` 一工具一文件，`ces sync` 把本机收敛到锁版本（可升可降）。
-
-| manager | 解析 | 安装 |
-| --- | --- | --- |
-| `release` | GitHub release（`tag`/`asset`/`sums` 模板） | 下载 → sha256 校验 → 原子替换，备份 `<cmd>.bak-<旧版本>` |
-| `npm` | `npm ls -g` / `npm view` | `npm i -g <pkg>@<version>`（不手改 `node_modules`） |
-| `brew` | `brew info --json=v2` | 不替换；标 blocked 并提示 `brew install/upgrade <formula>` |
-| `self` | 仓库 latest tag | 调 unit 里的 `self_update_cmd`（支持 `$VERSION/$OS/$ARCH/$TRIPLE` 模板） |
-
-```bash
-ces tool adopt md2x --repo yujinping/md2x   # command -v → 归类 → 读版本 → 发布锁；--check 只打印
-ces tool status [--json]                    # 对比 repository 锁与本机；drift 退出 1
-ces tool sync [--dry-run] [--prune]         # 收敛到 repository 锁；等价 ces sync --only tools
-ces tool upgrade [id...] [--version V]      # 只升不降；安装校验后发布单工具锁（默认并发，--jobs N）
-ces tool rollback <id> [--to V]             # 从 repository 历史选版本，安装后发布锁
-ces self update [--check] [--version V]     # 自更新：ces-<os>-<arch> + checksums.txt
-```
-
-`tools.lock.d/rust-anything.json` 示例：
-
-```json
-{
-  "kind": "tool",
-  "id": "rust-anything",
-  "manager": "release",
-  "source": {
-    "repo": "erkamyaman/rust-anything",
-    "tag": "v$VERSION",
-    "asset": "rust-anything-v$VERSION-$TRIPLE.tar.gz",
-    "sums": "SHA256SUMS"
-  },
-  "version": "6.1.0",
-  "install": { "cmd": "rust-anything" },
-  "verify": "rust-anything --version"
-}
-```
-
-`ces` 自身也登记在同一套账里（执行 `ces tool adopt --manager self ces`，会向已配置的 repository 发布 `tools.lock.d/ces.json`）：
-
-```json
-{
-  "kind": "tool",
-  "id": "ces",
-  "manager": "self",
-  "source": { "repo": "yujinping/ces" },
-  "version": "0.5.0",
-  "install": { "cmd": "ces" },
-  "self_update_cmd": "ces self update --version $VERSION"
-}
-```
-
-### 新机器三步接入
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/yujinping/ces/main/install.sh | sh
-ces init --repo https://github.com/you/agents-skills.git
-ces sync
-```
-
-`ces init` 写 `~/.config/ces/config.toml`（`[repository]`、可选 `[workspace]`、机器名与安装目录）；已有配置默认拒绝覆盖，加 `--force`。
-`[tools].self_update = daily|always` 时，`ces sync` 前会检查并自动更新 ces 自身（`CES_NO_SELF_UPDATE=1` 关闭）。
-
-## 命令
-
-| 命令 | 作用 |
-| --- | --- |
-| `init` | 写用户配置：repository、workspace、机器名和安装目录 |
-| `add` | 在 workspace 登记技能：集合站索引 / `--source` / `--vendor` / `--existing` |
-| `update` | 在 workspace 刷新 lock：builtin、registry pin、vendor 副本；`--migrate` 转 registry |
-| `sync` | 默认按 repository 的 lock 部署；显式 `--root` 才读 workspace |
-| `tool` | 工具锁：`adopt` / `status` / `sync` / `upgrade` / `rollback` |
-| `self` | 自更新：`self update [--check] [--version V]` |
-
-```bash
-ces update --dry-run      # 看计划
-ces update --check        # 有变化退出 1（不写文件）
-ces update --migrate      # vendor -> registry，删除仓库副本（需 --yes）
-ces sync --dry-run        # 看部署计划
-ces sync --repository URL # 临时覆盖集合仓库（旧 --from 仍兼容）
-ces sync --dir DIR        # 临时覆盖安装目录
-ces sync --no-prune       # 保留 lock 之外的已装技能
-ces update --jobs 9       # 并发数（默认按 CPU 数自动，1~9）
-```
-
-`--root DIR` 只选择本地 workspace；`update` 与 `sync --only skills|tools` 支持 `--json`（同时含技能和工具时不能混用）。工具发布和默认 `sync` 不读取 workspace 作为兜底。
-
-## lock 格式
-
-```json
-{
-  "version": 2,
-  "skills": [
-    {
-      "name": "handoff",
-      "source": "registry",
-      "repo": "https://github.com/yujinping/handoff.git",
-      "ref": "main",
-      "commit": "5c0fa1cc5207b0aa249a320bb227a764b500688c",
-      "path": "skills/handoff",
-      "tree_hash": "e15e...30c4"
-    },
-    {
-      "name": "my-skill",
-      "source": "builtin",
-      "path": "skills/my-skill",
-      "tree_hash": "9a2b...77c1"
-    }
-  ]
-}
-```
-
-- `commit` 是 registry/vendor 的权威 pin；`builtin` 不 pin commit，跟仓库 ref 走。
-- `tree_hash` 是内容摘要，用来校验安装内容与 lock 一致。
-- `builtin` 的版本就是聚合仓库的 `ref`；要冻结整体版本，给仓库打 tag，消费端 `--ref v1.2.0`。
-
-## 配置
-
-- 集合仓库配置 `<repo>/config/skills/config.toml`（随仓库入库）只放 `[registry]` 等共享配置。
-- 用户配置 `~/.config/ces/config.toml`（每台电脑一份；`--config` > `CES_CONFIG` > 默认）保存 `[repository]`、`[workspace]`、`[machine]`、`[install]`、`[tools]`。
-- 优先级：命令行参数 > 用户配置；仓库里的本机旧字段在一个兼容周期内仅作后备并告警。
-- 样例：[examples/config.toml](examples/config.toml)（复制到 `~/.config/ces/config.toml`）；完整字段见 [docs/usage.md](docs/usage.md#配置)。
-
-```toml
-# 用户配置 ~/.config/ces/config.toml
-[repository]
-repo = "https://github.com/you/agents-skills.git"
-ref  = "main"
-
-[workspace]
-root = "~/workspace/agents-skills" # 仅 add/update 和显式 sync --root 使用
+[server]
+url = "https://ces.example.com"
+token = "ces_dev_xxxxxxxx"
 
 [machine]
-name = "mac-mini"
-
-[install]
-dir = "~/.agents/skills"
-
-[tools]
-dir = "~/.local/bin"
-autopush = true
-github_api = "https://api.github.com"
-mirror = ""
-self_update = "daily"
+name = "company-mbp"
 ```
 
-```toml
-# 集合仓库 config/skills/config.toml
-[registry]
-index = "https://example.com/skills.json"
+`server.url` 和 `server.token` 必填，`machine.name` 可选。也可以直接初始化：
+
+```bash
+ces init --server https://ces.example.com --token ces_dev_xxxxxxxx
+ces sync --dry-run --json
+ces sync
+ces version
 ```
 
-配好 `[workspace].root` 后，`ces add/update` 可在任意目录使用；默认 `ces sync` 和所有工具发布命令仍使用 `[repository]`。本地命令省略 workspace 时从当前目录向上查找。
-## 注意
+首次同步后，设备 token 绑定到由服务端分配的机器；客户端提交的 `install_id` 发生变化时会得到冲突错误，需要管理员吊销旧 token 并重新签发。
 
-- `sync` 是强制部署：直接改 `~/.agents/skills` 的内容会在下次 `sync` 被覆盖；要改请改仓库里的 `skills/<name>`，跑 `update` 再 `sync`。
-- `builtin` 的 `tree_hash` 由 `update` 维护；绕过 `ces update` 直接 git commit 可能导致 lock 与内容不一致，`sync` 会报错。
-- `sync` 默认只清理“自己装过、且已不在 lock 里”的技能；首次运行或没有
-  `.skills-manifest.json` 时只安装不删除，手工放的目录永远不动。
-- 私有 HTTPS 仓库请先配置 git credential helper；ces 不会交互式询问密码。
-- 上游镜像与集合仓库缓存在 `~/.cache/ces`（`CES_CACHE` 可覆盖），删除后会重建；待发布状态在 `~/.local/state/ces`（`CES_STATE` 可覆盖）。
+## 同步语义
+
+1. 每次 `sync` 都联系服务端获取本次 `state_id` 和完整期望状态；断网或响应非法时直接失败，不使用缓存期望状态。
+2. `--dry-run` 只展示计划和 JSON 结果，不下载制品、不安装、不写 install ID/状态、不回报。
+3. 工具逐项执行，一项失败或 blocked 不会阻断其他项，整体最终返回非零。
+4. 客户端只接受固定驱动和结构化参数：`release`、`npm`、`brew`、`self`，不执行服务端下发的 shell 字符串。
+5. 下载资产必须提供 sha256；先写临时文件并校验，成功后原子替换，验证失败时恢复旧文件。
+6. 目标目录不可写、文件属于其他包管理器、需要 sudo 或不属于当前用户时返回 blocked；任何情况下都不会自动提权。
+7. 服务端返回 `client_update` 时，客户端先校验并原子更新自身，再由新二进制继续本次同步；没有独立的自更新命令。
+
+本地配置、state、cache 和 manifest 只记录本机事实及恢复信息，不是期望状态的权威来源。
 
 ## 文档
 
-- [docs/usage.md](docs/usage.md)：lock、update、sync、工具同步、配置与限制
-- [docs/spec-tools.md](docs/spec-tools.md)：tools 同步完整 spec
-- [docs/repo-setup.md](docs/repo-setup.md)：从零搭一个技能仓库
-- [docs/registry.md](docs/registry.md)：集合站索引格式
+- 客户端详细用法：`docs/usage.md`
+- CLI 设计：`docs/superpowers/spec/20261217-cli-sync-agent.md`
+- 服务端设计：`docs/superpowers/spec/20261217-server-control-plane.md`
+- 实现计划：`docs/superpowers/plans/`
 
-## 开发
-
-```bash
-make build   # bin/ces
-make e2e     # 本地 file:// 仓库跑完整场景
-make check   # vet + test + e2e
-make install # -> /usr/local/bin/ces（BIN_DIR 可覆盖）
-```
-
-版本号取自 git tag，构建时注入；发版打 `v*` tag。
-
-## License
-
-MIT
+旧版以 Git 仓库为权威的说明保留在 `docs/spec-repository.md`、`docs/spec-tools.md` 等历史文档中，仅用于迁移参考，不代表当前运行模式。
