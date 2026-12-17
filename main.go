@@ -10,7 +10,7 @@ import (
 
 // version 是默认版本号，须与最新 git tag 一致：go install 不经 ldflags，用的就是它；
 // make / CI 构建时再用 -ldflags -X main.version=... 覆盖。
-var version = "0.5.0"
+var version = "0.6.0"
 
 const usageText = `ces — 计算机环境同步（技能 + CLI 工具，lock 入库、update 刷新、sync 部署）
 
