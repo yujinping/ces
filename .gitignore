@@ -7,3 +7,4 @@
 .DS_Store
 /.superpowers/
 /ces
+/ces-server/web/node_modules/

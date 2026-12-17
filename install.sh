@@ -24,8 +24,8 @@ arm64 | aarch64) arch=arm64 ;;
 	;;
 esac
 
-tag=$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" |
-	sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -n1)
+release_url=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/$REPO/releases/latest")
+tag=${release_url##*/}
 [ -n "$tag" ] || {
 	echo "无法获取最新 Release" >&2
 	exit 1
