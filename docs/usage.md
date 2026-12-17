@@ -172,7 +172,7 @@ ces sync
 ces tool adopt <cmd> [--repo R] [--manager M] [--check] [--json]
 ces tool status [--json]                 # 有 drift 退出 1
 ces tool sync [--dry-run] [--prune]      # 可升可降，等价于 ces sync --only tools
-ces tool upgrade [id...] [--version V] [--no-push] [--dry-run]
+ces tool upgrade [id...] [--version V] [--no-push] [--dry-run] [--jobs N]
 ces tool rollback <id> [--to V] [--dry-run]
 ```
 
@@ -182,7 +182,13 @@ ces tool rollback <id> [--to V] [--dry-run]
 - `ces tool adopt --manager self ces` 会默认填 `source.repo = yujinping/ces` 和
   `self_update_cmd = "ces self update --version $VERSION"`，把 ces 自身登记进同一套账。
 - `upgrade`：只升不降；成功后写锁、`git pull --rebase --autostash`、commit、push（`--no-push` 只提交），
-  push 失败写 `.git/ces-pending/<id>.json`，下次 `sync` 自动重试。
+  push 失败写 `.git/ces-pending/<id>.json`，下次 `sync` 自动重试。多个工具默认按 CPU 并发（`--jobs N` 可指定 1~9），
+  每个工具开跑前先在 stderr 打一行 `[i/n] id（manager）` 提示；单个工具内部「查最新版本（Resolve）」和
+  「读本机版本（Probe）」也并发跑。写锁和 git 操作同一仓库内串行，避免 index.lock 互踩。
+- `upgrade` / `sync` / `self update` 查版本和取校验和都不经过 GitHub API：latest tag 读
+  `github.com/<repo>/releases/latest` 的跳转，校验和/资产用 `github.com/<repo>/releases/download/<tag>/<file>`
+  （可加 `[tools].mirror` 前缀）；只有 `tool adopt` 推断模板时会打 API（匿名限 60 次/小时，
+  设 `GITHUB_TOKEN` / `GH_TOKEN` 可提高配额；token 只发给 `api.github.com`，不发给镜像）。
 - `rollback`：沿 `tools.lock.d/<id>.json` 的 git 历史找上一版（或 `--to V`）写回，再 `sync --only tools`；
   不做复杂历史遍历，也不自动提交。
 - `sync` 只对 `release` 懒补 `artifacts[platform]`；`.tools-manifest.json` 只记录由本工具装的 release 工具，

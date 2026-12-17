@@ -11,10 +11,13 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -25,16 +28,110 @@ type releaseDriver struct {
 	api    string
 	mirror string
 	cache  string
+	web    string // release 页面根，默认 https://github.com（测试可覆盖）
 	client *http.Client
+
+	tokenOnce sync.Once
+	token     string
 }
 
 func newReleaseDriver(cfg config) *releaseDriver {
 	return &releaseDriver{
 		api:    cfg.ghAPI(),
 		mirror: cfg.ghMirror(),
+		web:    cfg.ghWeb(),
 		cache:  blobCacheDir(),
 		client: &http.Client{Timeout: 5 * time.Minute},
 	}
+}
+
+// authToken 只认环境变量 GITHUB_TOKEN / GH_TOKEN，取不到就匿名：
+// 不依赖 gh CLI，也不去碰它存在 keychain 里的登录态。
+func (d *releaseDriver) authToken() string {
+	d.tokenOnce.Do(func() {
+		for _, key := range []string{"GITHUB_TOKEN", "GH_TOKEN"} {
+			if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+				d.token = v
+				return
+			}
+		}
+	})
+	return d.token
+}
+
+// authorize 只给真正打到 api.github.com 的请求带 token：
+// github_api 可配成第三方镜像，token 不能发给它们。
+func (d *releaseDriver) authorize(req *http.Request) {
+	if req.URL.Hostname() != "api.github.com" {
+		return
+	}
+	if tok := d.authToken(); tok != "" {
+		req.Header.Set("Authorization", "Bearer "+tok)
+	}
+}
+
+// githubStatusText 把 GitHub 的非 200 响应翻成一句人话：限流时给配额和自救办法。
+func githubStatusText(resp *http.Response) string {
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<12))
+	text := fmt.Sprintf("HTTP %d", resp.StatusCode)
+	var parsed struct {
+		Message string `json:"message"`
+	}
+	_ = json.Unmarshal(body, &parsed)
+	limited := resp.Header.Get("X-RateLimit-Remaining") == "0" ||
+		resp.StatusCode == http.StatusTooManyRequests ||
+		strings.Contains(strings.ToLower(parsed.Message), "rate limit")
+	if limited {
+		text += " GitHub API 限流"
+		if reset := resp.Header.Get("X-RateLimit-Reset"); reset != "" {
+			if ts, err := strconv.ParseInt(reset, 10, 64); err == nil {
+				if wait := time.Until(time.Unix(ts, 0)); wait > 0 {
+					text += fmt.Sprintf("（约 %d 分钟后重置）", int(wait.Minutes())+1)
+				}
+			}
+		}
+		return text + "；设 GITHUB_TOKEN 或 GH_TOKEN 可提高配额"
+	}
+	if msg := strings.TrimSpace(parsed.Message); msg != "" {
+		text += " " + msg
+	}
+	return text
+}
+
+// latestReleaseTag 用 github.com/<repo>/releases/latest 的跳转取最新 tag：
+// 只看 Location，不下载页面、不花 GitHub API 配额。
+func (d *releaseDriver) latestReleaseTag(repo string) (string, error) {
+	base := strings.TrimRight(d.web, "/")
+	if base == "" {
+		base = "https://github.com"
+	}
+	page := base + "/" + repo + "/releases/latest"
+	c := *d.client
+	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := c.Get(page)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
+	loc := resp.Header.Get("Location")
+	if loc == "" {
+		return "", fmt.Errorf("%s 没有跳转 (HTTP %d)", page, resp.StatusCode)
+	}
+	u, err := url.Parse(loc)
+	if err != nil {
+		return "", err
+	}
+	const marker = "/releases/tag/"
+	i := strings.Index(u.Path, marker)
+	if i < 0 {
+		return "", fmt.Errorf("%s 没有跳到 release tag 页: %s", page, loc)
+	}
+	tag, err := url.PathUnescape(u.Path[i+len(marker):])
+	if err != nil || strings.TrimSpace(tag) == "" {
+		return "", fmt.Errorf("%s 的跳转里读不出 tag: %s", page, loc)
+	}
+	return tag, nil
 }
 
 func blobCacheDir() string {
@@ -61,13 +158,14 @@ func (d *releaseDriver) fetchRelease(repo, tag string) (ghRelease, error) {
 		return ghRelease{}, err
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
+	d.authorize(req)
 	resp, err := d.client.Do(req)
 	if err != nil {
 		return ghRelease{}, fmt.Errorf("查询 release 失败 %s: %w", url, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return ghRelease{}, fmt.Errorf("查询 release 失败 %s: HTTP %d", url, resp.StatusCode)
+		return ghRelease{}, fmt.Errorf("查询 release 失败 %s: %s", url, githubStatusText(resp))
 	}
 	var rel ghRelease
 	if err := json.NewDecoder(resp.Body).Decode(&rel); err != nil {
@@ -78,24 +176,26 @@ func (d *releaseDriver) fetchRelease(repo, tag string) (ghRelease, error) {
 
 // Resolve 补全 version 与当前平台 artifact（name + sha256）。
 // want="" 或 "latest" 取最新 release；否则按 source.tag 模板展开到指定版本。
+// 全程只用 github.com 的 release 下载地址（可走镜像），不调 api.github.com：
+// latest 的 tag 从 releases/latest 的跳转取，校验和按模板拼下载地址后取。
 func (d *releaseDriver) Resolve(u Unit, want string) (Unit, error) {
 	plat := currentPlatform()
 	want = strings.TrimSpace(want)
-	var rel ghRelease
-	var err error
+	version, tag := "", ""
 	if want == "" || want == "latest" {
-		rel, err = d.fetchRelease(u.Source.Repo, "")
+		var err error
+		tag, err = d.latestReleaseTag(u.Source.Repo)
+		if err != nil {
+			return u, fmt.Errorf("%s: 查最新 release 失败: %w", u.ID, err)
+		}
+		version = strings.TrimPrefix(strings.TrimSpace(tag), "v")
 	} else {
-		tag := expandTemplate(u.Source.Tag, templateVars(want, plat))
+		version = want
+		tag = expandTemplate(u.Source.Tag, templateVars(want, plat))
 		if tag == "" {
 			tag = "v" + want
 		}
-		rel, err = d.fetchRelease(u.Source.Repo, tag)
 	}
-	if err != nil {
-		return u, err
-	}
-	version := strings.TrimPrefix(strings.TrimSpace(rel.TagName), "v")
 	if version == "" {
 		return u, fmt.Errorf("%s: release 没有 tag_name", u.Source.Repo)
 	}
@@ -104,31 +204,17 @@ func (d *releaseDriver) Resolve(u Unit, want string) (Unit, error) {
 	if assetName == "" {
 		return u, fmt.Errorf("%s: source.asset 为空", u.ID)
 	}
-	assetURL := ""
-	for _, a := range rel.Assets {
-		if a.Name == assetName {
-			assetURL = a.URL
-			break
-		}
-	}
-	if assetURL == "" {
-		names := make([]string, 0, len(rel.Assets))
-		for _, a := range rel.Assets {
-			names = append(names, a.Name)
-		}
-		return u, fmt.Errorf("%s@%s: release 里没有资产 %q（有：%s）", u.Source.Repo, rel.TagName, assetName, strings.Join(names, ", "))
-	}
 	sumsName := expandTemplate(u.Source.Sums, vars)
 	if sumsName == "" {
 		return u, fmt.Errorf("%s: source.sums 为空", u.ID)
 	}
-	sumsBody, err := d.fetchAsset(rel, sumsName)
+	sumsBody, err := d.fetchReleaseFile(u.Source.Repo, tag, sumsName)
 	if err != nil {
-		return u, fmt.Errorf("%s@%s: %w", u.Source.Repo, rel.TagName, err)
+		return u, fmt.Errorf("%s@%s: %w", u.Source.Repo, tag, err)
 	}
 	sum := sumsLookup(string(sumsBody), assetName)
 	if sum == "" {
-		return u, fmt.Errorf("%s@%s: %s 里没有 %s 的 sha256", u.Source.Repo, rel.TagName, sumsName, assetName)
+		return u, fmt.Errorf("%s@%s: %s 里没有 %s 的 sha256", u.Source.Repo, tag, sumsName, assetName)
 	}
 	if u.Artifacts == nil {
 		u.Artifacts = map[string]Artifact{}
@@ -136,6 +222,20 @@ func (d *releaseDriver) Resolve(u Unit, want string) (Unit, error) {
 	u.Version = version
 	u.Artifacts[plat] = Artifact{Name: assetName, SHA256: strings.ToLower(sum)}
 	return u, nil
+}
+
+// fetchReleaseFile 从 release 的标准下载地址取一个小文件（校验和等），可走镜像、不经过 API。
+func (d *releaseDriver) fetchReleaseFile(repo, tag, name string) ([]byte, error) {
+	url := d.releaseDownloadURL(repo, tag, name)
+	resp, err := d.client.Get(url)
+	if err != nil {
+		return nil, fmt.Errorf("下载 %s 失败: %w", name, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("下载 %s 失败: HTTP %d（%s）", name, resp.StatusCode, url)
+	}
+	return io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 }
 
 // fetchAsset 按资产名向 release 的 browser_download_url 取内容（含镜像前缀）。
@@ -166,14 +266,19 @@ func (d *releaseDriver) mirrorURL(u string) string {
 	return d.mirror + "/" + u
 }
 
+// releaseDownloadURL 构造 release 资产的标准下载地址（可带镜像前缀）。
+func (d *releaseDriver) releaseDownloadURL(repo, tag, name string) string {
+	raw := fmt.Sprintf("https://github.com/%s/releases/download/%s/%s", repo, tag, name)
+	return d.mirrorURL(raw)
+}
+
 // assetURL 构造资产下载地址：{mirror?}/https://github.com/<repo>/releases/download/<tag>/<asset>
 func (d *releaseDriver) assetURL(u Unit, assetName string) string {
 	tag := expandTemplate(u.Source.Tag, templateVars(u.Version, currentPlatform()))
 	if tag == "" {
 		tag = "v" + u.Version
 	}
-	raw := fmt.Sprintf("https://github.com/%s/releases/download/%s/%s", u.Source.Repo, tag, assetName)
-	return d.mirrorURL(raw)
+	return d.releaseDownloadURL(u.Source.Repo, tag, assetName)
 }
 
 // sumsLookup 在 SHA256SUMS 风格文本里找同名文件的 sha256（GNU/busybox/shasum 都兼容）。
@@ -212,7 +317,7 @@ func (d *releaseDriver) ensureBlob(u Unit, art Artifact) (string, error) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("下载 %s 失败: HTTP %d", art.Name, resp.StatusCode)
+		return "", fmt.Errorf("下载 %s 失败: HTTP %d（%s）", art.Name, resp.StatusCode, url)
 	}
 	tmp, err := os.CreateTemp(d.cache, ".blob-*")
 	if err != nil {

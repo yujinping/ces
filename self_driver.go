@@ -45,11 +45,16 @@ func (d *selfDriver) Resolve(u Unit, want string) (Unit, error) {
 	if d.gh == nil {
 		return u, fmt.Errorf("%s: 没有配置 GitHub API", u.ID)
 	}
-	rel, err := d.gh.fetchRelease(u.Source.Repo, "")
-	if err != nil {
+	// 优先用 releases/latest 的跳转取 tag，不花 GitHub API 配额；跳转失败再退到 API。
+	version := ""
+	tag, terr := d.gh.latestReleaseTag(u.Source.Repo)
+	if terr == nil {
+		version = strings.TrimPrefix(strings.TrimSpace(tag), "v")
+	} else if rel, err := d.gh.fetchRelease(u.Source.Repo, ""); err == nil {
+		version = strings.TrimPrefix(strings.TrimSpace(rel.TagName), "v")
+	} else {
 		return u, err
 	}
-	version := strings.TrimPrefix(strings.TrimSpace(rel.TagName), "v")
 	if version == "" {
 		return u, fmt.Errorf("%s: %s 的 latest release 没有 tag", u.ID, u.Source.Repo)
 	}

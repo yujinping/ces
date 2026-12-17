@@ -108,7 +108,7 @@ CLI 工具与技能共用同一个仓库：`tools.lock.d/<id>.json` 一工具一
 ces tool adopt md2x --repo yujinping/md2x   # command -v → 归类 → 读版本 → 写锁；加 --check 只打印
 ces tool status [--json]                    # 期望/实际/manager/动作；drift 退出 1
 ces tool sync [--dry-run] [--prune]         # 收敛到锁版本；等价 ces sync --only tools
-ces tool upgrade [id...] [--version V]      # 只升不降；成功后写锁 + commit + push
+ces tool upgrade [id...] [--version V]      # 只升不降；成功后写锁 + commit + push（默认并发，--jobs N）
 ces tool rollback <id> [--to V]             # 沿该锁文件的 git 历史退回上一版并同步
 ces self update [--check] [--version V]     # 自更新：ces-<os>-<arch> + checksums.txt
 ```

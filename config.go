@@ -209,6 +209,14 @@ func (c config) ghMirror() string {
 	return c.Tools.Mirror
 }
 
+// ghWeb 返回 github.com 网页根地址（releases/latest 跳转用）；CES_GH_WEB 优先（测试用）。
+func (c config) ghWeb() string {
+	if env := strings.TrimSpace(os.Getenv("CES_GH_WEB")); env != "" {
+		return strings.TrimRight(env, "/")
+	}
+	return "https://github.com"
+}
+
 // machineName 返回机器名；未配置时用主机名。
 func (c config) machineName() string {
 	if c.Machine.Name != "" {

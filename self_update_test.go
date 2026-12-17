@@ -16,7 +16,7 @@ import (
 func writeSelfTestConfig(t *testing.T, api string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "config.toml")
-	content := "[tools]\ngithub_api = \"" + api + "\"\n"
+	content := "[tools]\ngithub_api = \"" + api + "\"\nmirror = \"" + api + "\"\n"
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +53,7 @@ func TestSelfUpdateAssetName(t *testing.T) {
 func TestResolveSelfUpdateFindsAssetAndSum(t *testing.T) {
 	bin := []byte("#!/bin/sh\necho skills 9.9.9\n")
 	fg := newFakeGitHub(t, selfReleaseFixture("9.9.9", bin))
-	cfg := testConfig(fg.srv.URL, "")
+	cfg := testConfig(fg.srv.URL, fg.srv.URL)
 	info, err := resolveSelfUpdate(cfg, "0.3.0", "")
 	if err != nil {
 		t.Fatalf("resolveSelfUpdate: %v", err)
@@ -65,7 +65,7 @@ func TestResolveSelfUpdateFindsAssetAndSum(t *testing.T) {
 	if info.Asset != asset || info.SHA256 != sha256Of(bin) {
 		t.Fatalf("资产或校验和不对: %+v", info)
 	}
-	if !strings.Contains(info.URL, "/dl/v9.9.9/"+asset) {
+	if !strings.Contains(info.URL, "/releases/download/v9.9.9/"+asset) {
 		t.Fatalf("资产 URL 不对: %q", info.URL)
 	}
 }
@@ -74,24 +74,17 @@ func TestResolveSelfUpdateMissingAssetOrSums(t *testing.T) {
 	bin := []byte("bin")
 	asset := selfUpdateAssetName(runtime.GOOS, runtime.GOARCH)
 
-	noAsset := newFakeGitHub(t, map[string]map[string][]byte{
-		"v9.9.9": {"checksums.txt": sumsFor(map[string][]byte{asset: bin})},
-	})
-	if _, err := resolveSelfUpdate(testConfig(noAsset.srv.URL, ""), "0.3.0", ""); err == nil {
-		t.Fatal("缺少平台资产时应报错")
-	}
-
 	noSums := newFakeGitHub(t, map[string]map[string][]byte{
 		"v9.9.9": {asset: bin},
 	})
-	if _, err := resolveSelfUpdate(testConfig(noSums.srv.URL, ""), "0.3.0", ""); err == nil {
+	if _, err := resolveSelfUpdate(testConfig(noSums.srv.URL, noSums.srv.URL), "0.3.0", ""); err == nil {
 		t.Fatal("缺少 checksums.txt 时应报错")
 	}
 
 	badSum := newFakeGitHub(t, map[string]map[string][]byte{
 		"v9.9.9": {asset: bin, "checksums.txt": []byte(strings.Repeat("0", 64) + "  other-file\n")},
 	})
-	if _, err := resolveSelfUpdate(testConfig(badSum.srv.URL, ""), "0.3.0", ""); err == nil {
+	if _, err := resolveSelfUpdate(testConfig(badSum.srv.URL, badSum.srv.URL), "0.3.0", ""); err == nil {
 		t.Fatal("checksums.txt 没有目标资产时应报错")
 	}
 }
@@ -241,7 +234,7 @@ func TestAutoSelfUpdateDailyAppliesAndWritesCache(t *testing.T) {
 	t.Setenv("CES_CACHE", t.TempDir())
 	newBin := []byte("#!/bin/sh\necho skills 9.9.9\n")
 	fg := newFakeGitHub(t, selfReleaseFixture("9.9.9", newBin))
-	cfg := testConfig(fg.srv.URL, "")
+	cfg := testConfig(fg.srv.URL, fg.srv.URL)
 	cfg.Tools.SelfUpdate = "daily"
 	exe := writeOldSelfExe(t)
 	now := time.Now()
@@ -264,7 +257,7 @@ func TestAutoSelfUpdateDisabledByEnv(t *testing.T) {
 	t.Setenv("CES_NO_SELF_UPDATE", "1")
 	newBin := []byte("#!/bin/sh\necho skills 9.9.9\n")
 	fg := newFakeGitHub(t, selfReleaseFixture("9.9.9", newBin))
-	cfg := testConfig(fg.srv.URL, "")
+	cfg := testConfig(fg.srv.URL, fg.srv.URL)
 	cfg.Tools.SelfUpdate = "always"
 	exe := writeOldSelfExe(t)
 	if autoSelfUpdate(cfg, exe, time.Now()) {
@@ -280,7 +273,7 @@ func TestAutoSelfUpdateAlwaysIgnoresFreshCache(t *testing.T) {
 	t.Setenv("CES_CACHE", t.TempDir())
 	newBin := []byte("#!/bin/sh\necho skills 9.9.9\n")
 	fg := newFakeGitHub(t, selfReleaseFixture("9.9.9", newBin))
-	cfg := testConfig(fg.srv.URL, "")
+	cfg := testConfig(fg.srv.URL, fg.srv.URL)
 	cfg.Tools.SelfUpdate = "always"
 	exe := writeOldSelfExe(t)
 	now := time.Now()
@@ -296,7 +289,8 @@ func TestAutoSelfUpdateErrorThrottledDaily(t *testing.T) {
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
 	defer srv.Close()
-	cfg := testConfig(srv.URL, "")
+	t.Setenv("CES_GH_WEB", srv.URL)
+	cfg := testConfig(srv.URL, srv.URL)
 	cfg.Tools.SelfUpdate = "daily"
 	exe := writeOldSelfExe(t)
 	now := time.Now()
@@ -333,7 +327,7 @@ func TestAutoSelfUpdateIgnoresLegacyEnv(t *testing.T) {
 	t.Setenv("SKILLS_NO_SELF_UPDATE", "1")
 	newBin := []byte("#!/bin/sh\necho ces 9.9.9\n")
 	fg := newFakeGitHub(t, selfReleaseFixture("9.9.9", newBin))
-	cfg := testConfig(fg.srv.URL, "")
+	cfg := testConfig(fg.srv.URL, fg.srv.URL)
 	cfg.Tools.SelfUpdate = "always"
 	exe := writeOldSelfExe(t)
 	if !autoSelfUpdate(cfg, exe, time.Now()) {

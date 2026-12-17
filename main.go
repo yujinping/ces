@@ -36,8 +36,8 @@ const usageText = `ces — 计算机环境同步（技能 + CLI 工具，lock �
   update 每次都对账 skills/：新目录自动登记为 builtin，目录已删除的条目自动移除；
   没有有效 SKILL.md 的空目录/草稿目录不登记，原本登记过的条目也会随之移除；
   没有 skills/ 目录时跳过清理，避免只签出 lock 的仓库误删。
-  update / sync 默认按 CPU 数自动并发（最多 9 路，--jobs 可显式指定 1~9），
-  进度按实际开始顺序打到 stderr。
+  update / sync / tool sync / tool upgrade 默认按 CPU 数自动并发（最多 9 路，--jobs 可显式指定 1~9）；
+  tool upgrade 每个工具开跑前先在 stderr 打一行 [i/n] id（manager），进度按实际开始顺序输出。
   tools.lock.d/ 是 CLI 工具清单（一工具一文件），ces tool sync 按它装精确版本（可升可降）；
   ces sync 默认 --only all，两边都同步（两把锁都没有时等价于只同步技能）。
   ces self update 从 GitHub release 校验并原子替换自身；[tools].self_update=daily 时 sync 前会检查。

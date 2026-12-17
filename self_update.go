@@ -50,8 +50,9 @@ func selfUpdateAssetName(goos, goarch string) string {
 	return name
 }
 
-// resolveSelfUpdate 查 release 并选出当前平台资产与 sha256。
-// want 为空/latest 取最新；否则按指定版本（自动补 v）取对应 tag。
+// resolveSelfUpdate 选当前平台资产与 sha256。
+// want 为空/latest 取最新（releases/latest 跳转取 tag）；否则按指定版本（自动补 v）。
+// 只走 github.com 的 release 下载地址（可走镜像），不调 api.github.com。
 func resolveSelfUpdate(cfg config, current, want string) (selfUpdateInfo, error) {
 	gh := newReleaseDriver(cfg)
 	want = strings.TrimSpace(want)
@@ -61,46 +62,32 @@ func resolveSelfUpdate(cfg config, current, want string) (selfUpdateInfo, error)
 		if !strings.HasPrefix(tag, "v") {
 			tag = "v" + tag
 		}
+	} else {
+		var err error
+		tag, err = gh.latestReleaseTag(selfUpdateRepo)
+		if err != nil {
+			return selfUpdateInfo{}, fmt.Errorf("查最新 release 失败: %w", err)
+		}
 	}
-	rel, err := gh.fetchRelease(selfUpdateRepo, tag)
-	if err != nil {
-		return selfUpdateInfo{}, err
-	}
-	latest := strings.TrimPrefix(strings.TrimSpace(rel.TagName), "v")
+	latest := strings.TrimPrefix(strings.TrimSpace(tag), "v")
 	if latest == "" {
 		return selfUpdateInfo{}, fmt.Errorf("%s 的 release 没有 tag_name", selfUpdateRepo)
 	}
 	assetName := selfUpdateAssetName(runtime.GOOS, runtime.GOARCH)
-	var asset ghAsset
-	found := false
-	for _, a := range rel.Assets {
-		if a.Name == assetName {
-			asset = a
-			found = true
-			break
-		}
-	}
-	if !found {
-		names := make([]string, 0, len(rel.Assets))
-		for _, a := range rel.Assets {
-			names = append(names, a.Name)
-		}
-		return selfUpdateInfo{}, fmt.Errorf("%s@%s: 没有当前平台资产 %q（有：%s）", selfUpdateRepo, rel.TagName, assetName, strings.Join(names, ", "))
-	}
-	sumsBody, serr := gh.fetchAsset(rel, selfUpdateChecksums)
+	sumsBody, serr := gh.fetchReleaseFile(selfUpdateRepo, tag, selfUpdateChecksums)
 	if serr != nil {
 		return selfUpdateInfo{}, serr
 	}
 	sum := sumsLookup(string(sumsBody), assetName)
 	if sum == "" {
-		return selfUpdateInfo{}, fmt.Errorf("%s@%s: %s 里没有 %s 的 sha256", selfUpdateRepo, rel.TagName, selfUpdateChecksums, assetName)
+		return selfUpdateInfo{}, fmt.Errorf("%s@%s: %s 里没有 %s 的 sha256", selfUpdateRepo, tag, selfUpdateChecksums, assetName)
 	}
 	info := selfUpdateInfo{
 		Current: current,
 		Latest:  latest,
-		Tag:     rel.TagName,
+		Tag:     tag,
 		Asset:   assetName,
-		URL:     gh.mirrorURL(asset.URL),
+		URL:     gh.releaseDownloadURL(selfUpdateRepo, tag, assetName),
 		SHA256:  strings.ToLower(sum),
 	}
 	if want == "" || want == "latest" {
@@ -128,7 +115,7 @@ func applySelfUpdate(target string, info selfUpdateInfo, client *http.Client) er
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("下载 %s 失败: HTTP %d", info.Asset, resp.StatusCode)
+		return fmt.Errorf("下载 %s 失败: HTTP %d（%s）", info.Asset, resp.StatusCode, info.URL)
 	}
 	dir := filepath.Dir(target)
 	if err := os.MkdirAll(dir, 0o755); err != nil {

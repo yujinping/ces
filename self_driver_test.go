@@ -1,9 +1,12 @@
 package main
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -109,5 +112,60 @@ esac
 	logged, _ := os.ReadFile(logPath)
 	if !strings.Contains(string(logged), "update --version 0.6.2") {
 		t.Fatalf("$VERSION 应展开为目标版本，日志: %q", logged)
+	}
+}
+
+func TestSelfResolveUsesReleaseRedirectWithoutAPI(t *testing.T) {
+	var apiHits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/o/r/releases/latest":
+			apiHits.Add(1)
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"message":"API rate limit exceeded"}`))
+		case "/o/r/releases/latest":
+			w.Header().Set("Location", "/o/r/releases/tag/v1.2.3")
+			w.WriteHeader(http.StatusFound)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	t.Setenv("CES_GH_WEB", srv.URL)
+	drv := &selfDriver{gh: newReleaseDriver(testConfig(srv.URL, ""))}
+	u := Unit{Kind: "tool", ID: "dws", Manager: "self", Source: Source{Repo: "o/r"}}
+	resolved, err := drv.Resolve(u, "")
+	if err != nil {
+		t.Fatalf("Resolve: %v", err)
+	}
+	if resolved.Version != "1.2.3" {
+		t.Fatalf("应解析出 1.2.3: %q", resolved.Version)
+	}
+	if apiHits.Load() != 0 {
+		t.Fatalf("走跳转就不该碰 api.github.com，实际调用 %d 次", apiHits.Load())
+	}
+}
+
+func TestSelfResolveFallsBackToAPIWhenRedirectFails(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/o/r/releases/latest":
+			http.NotFound(w, r)
+		case "/repos/o/r/releases/latest":
+			_, _ = w.Write([]byte(`{"tag_name":"v1.2.3","assets":[]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	t.Setenv("CES_GH_WEB", srv.URL)
+	drv := &selfDriver{gh: newReleaseDriver(testConfig(srv.URL, ""))}
+	u := Unit{Kind: "tool", ID: "dws", Manager: "self", Source: Source{Repo: "o/r"}}
+	resolved, err := drv.Resolve(u, "")
+	if err != nil {
+		t.Fatalf("Resolve: %v", err)
+	}
+	if resolved.Version != "1.2.3" {
+		t.Fatalf("应回退到 API 解析出 1.2.3: %q", resolved.Version)
 	}
 }

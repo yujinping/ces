@@ -2,11 +2,16 @@ package main
 
 import (
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func mustGit(t *testing.T, dir string, args ...string) string {
@@ -152,5 +157,144 @@ func TestMergeUnitsSemantically(t *testing.T) {
 	}
 	if m.Artifacts["linux-amd64"].Name != "demo-3.0.0-linux-amd64" {
 		t.Fatalf("并集应保留低版本独有平台: %+v", m.Artifacts)
+	}
+}
+
+// 两个工具同时 upgrade：进度提示先打出来，且确实并发在查最新版本。
+func TestToolUpgradeConcurrentAndPrompt(t *testing.T) {
+	plat := currentPlatform()
+	mk := func(version string) map[string][]byte {
+		bin := fakeBinary(version)
+		name := "demo-" + version + "-" + plat + ".bin"
+		return map[string][]byte{name: bin, "SHA256SUMS": sumsFor(map[string][]byte{name: bin})}
+	}
+	fg := newFakeGitHub(t, map[string]map[string][]byte{
+		"v1.0.0": mk("1.0.0"),
+		"v2.0.0": mk("2.0.0"),
+	})
+	// 代理一层 github.com 网页（releases/latest 跳转），记录同时在途的请求数：
+	// 两个工具并行查版本时会 >= 2。
+	noFollow := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	var inFlight, maxInFlight atomic.Int32
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := inFlight.Add(1)
+		for {
+			m := maxInFlight.Load()
+			if n <= m || maxInFlight.CompareAndSwap(m, n) {
+				break
+			}
+		}
+		time.Sleep(200 * time.Millisecond)
+		inFlight.Add(-1)
+		resp, err := noFollow.Get(fg.srv.URL + r.URL.Path)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		defer resp.Body.Close()
+		for k, vv := range resp.Header {
+			for _, v := range vv {
+				w.Header().Add(k, v)
+			}
+		}
+		w.WriteHeader(resp.StatusCode)
+		_, _ = io.Copy(w, resp.Body)
+	}))
+	defer api.Close()
+	t.Setenv("CES_GH_WEB", api.URL)
+
+	root, binDir := t.TempDir(), t.TempDir()
+	cfgDir := filepath.Join(root, "config", "skills")
+	if err := os.MkdirAll(cfgDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfgText := fmt.Sprintf("[tools]\ngithub_api = %q\nmirror = %q\n", api.URL, fg.srv.URL)
+	if err := os.WriteFile(filepath.Join(cfgDir, "config.toml"), []byte(cfgText), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"demo1", "demo2"} {
+		u := demoUnit("1.0.0")
+		u.ID, u.Install.Cmd = id, id
+		if err := saveUnit(root, u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustGit(t, root, "init", "-b", "main")
+	mustGit(t, root, "add", "-A")
+	mustGit(t, root, "commit", "-q", "-m", "init")
+	t.Setenv("CES_CACHE", t.TempDir())
+
+	errOut := captureStderr(t, func() {
+		if code := cmdToolUpgrade([]string{"--root", root, "--dir", binDir, "--no-push", "--jobs", "2"}); code != 0 {
+			t.Errorf("upgrade 退出码 %d", code)
+		}
+	})
+	for _, want := range []string{"[1/2] demo1（release）", "[2/2] demo2（release）"} {
+		if !strings.Contains(errOut, want) {
+			t.Fatalf("stderr 应先打进度提示 %q: %q", want, errOut)
+		}
+	}
+	if got := maxInFlight.Load(); got < 2 {
+		t.Fatalf("两个工具应并发查版本，同时在途请求数 = %d", got)
+	}
+	units, err := loadToolsDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, u := range units {
+		if u.Version != "2.0.0" {
+			t.Fatalf("%s 应升到 2.0.0: %+v", u.ID, u)
+		}
+	}
+	if got := mustGit(t, root, "log", "--oneline"); strings.Count(got, "bump demo") != 2 {
+		t.Fatalf("每个工具应各有一个 bump 提交: %s", got)
+	}
+}
+
+type barrierDriver struct {
+	resolveStarted chan struct{}
+	probeStarted   chan struct{}
+}
+
+func (d *barrierDriver) Resolve(u Unit, want string) (Unit, error) {
+	close(d.resolveStarted)
+	select {
+	case <-d.probeStarted:
+	case <-time.After(3 * time.Second):
+		return u, fmt.Errorf("Resolve 没等到并发的 Probe")
+	}
+	u.Version = "2.0.0"
+	return u, nil
+}
+
+func (d *barrierDriver) Probe(u Unit) (Probe, error) {
+	close(d.probeStarted)
+	select {
+	case <-d.resolveStarted:
+	case <-time.After(3 * time.Second):
+		return Probe{}, fmt.Errorf("Probe 没等到并发的 Resolve")
+	}
+	return Probe{Installed: true, Version: "2.0.0"}, nil
+}
+
+func (d *barrierDriver) Plan(u Unit, p Probe) (Plan, error)         { return Plan{Action: ActionSkip}, nil }
+func (d *barrierDriver) Apply(u Unit, pl Plan, opt ApplyOpts) error { return nil }
+func (d *barrierDriver) Verify(u Unit) error                        { return nil }
+
+// 单个工具内部：Resolve 和 Probe 也要并发（互相等对方的 barrier，串行跑会超时）。
+func TestUpgradeOneResolveProbeConcurrent(t *testing.T) {
+	const manager = "concurrent-test"
+	registerDriver("tool", manager, &barrierDriver{
+		resolveStarted: make(chan struct{}),
+		probeStarted:   make(chan struct{}),
+	})
+	defer delete(drivers["tool"], manager)
+	u := Unit{Kind: "tool", ID: "x", Manager: manager, Version: "1.0.0", Install: InstallSpec{Cmd: "x"}}
+	item, err := upgradeOne(t.TempDir(), defaultConfig(), "", u, "", false, false)
+	if err != nil {
+		t.Fatalf("upgradeOne: %v", err)
+	}
+	if item.Action != ActionSkip {
+		t.Fatalf("应 skip: %+v", item)
 	}
 }

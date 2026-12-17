@@ -4,8 +4,13 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"sync"
 	"text/tabwriter"
 )
+
+// toolUpgradeGitMu 让同一仓库里的「写锁 → pull/commit/push」串行：
+// 安装可以并发，但 git 的 index/HEAD 不能并发（会撞 index.lock）。
+var toolUpgradeGitMu sync.Mutex
 
 // toolUpgradeItem 是一个工具 upgrade 的结果。
 type toolUpgradeItem struct {
@@ -26,6 +31,7 @@ func cmdToolUpgrade(args []string) int {
 	toVersion := fs.String("version", "", "升级到指定版本（默认最新）")
 	noPush := fs.Bool("no-push", false, "只本地提交，不推送")
 	dry := fs.Bool("dry-run", false, "只显示计划，不改文件、不提交")
+	jobsFlag := fs.Int("jobs", 0, "并发数（默认自动，1~9）")
 	if !parseOrFail(fs, args) {
 		return 2
 	}
@@ -70,18 +76,38 @@ func cmdToolUpgrade(args []string) int {
 	}
 	autopush := cfg.toolAutopush() && !*noPush
 
-	items := make([]toolUpgradeItem, 0, len(selected))
-	failed := false
-	for _, u := range selected {
+	items := make([]toolUpgradeItem, len(selected))
+	runOne := func(u Unit) toolUpgradeItem {
 		item, uerr := upgradeOne(rootDir, cfg, override, u, *toVersion, *dry, autopush)
 		if uerr != nil {
 			fmt.Fprintf(os.Stderr, "%s: %v\n", u.ID, uerr)
 			item.ID = u.ID
 			item.Action = "error"
 			item.Detail = uerr.Error()
+		}
+		return item
+	}
+	jobs := resolveJobs(*jobsFlag, len(selected))
+	sem := make(chan struct{}, jobs)
+	var wg sync.WaitGroup
+	for i, u := range selected {
+		wg.Add(1)
+		sem <- struct{}{}
+		if !*jsonOut {
+			fmt.Fprintf(os.Stderr, "[%d/%d] %s（%s）\n", i+1, len(selected), u.ID, u.Manager)
+		}
+		go func(i int, u Unit) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			items[i] = runOne(u)
+		}(i, u)
+	}
+	wg.Wait()
+	failed := false
+	for _, it := range items {
+		if it.Action == "error" {
 			failed = true
 		}
-		items = append(items, item)
 	}
 	if *jsonOut {
 		printJSON(struct {
@@ -117,11 +143,27 @@ func upgradeOne(rootDir string, cfg config, overrideDir string, u Unit, want str
 	if derr != nil {
 		return item, derr
 	}
-	resolved, rerr := drv.Resolve(u, want)
+	// Resolve 走网络、Probe 只读本机，互不依赖：并发跑，少等一轮。
+	var (
+		resolved Unit
+		p        Probe
+		rerr     error
+		perr     error
+	)
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		resolved, rerr = drv.Resolve(u, want)
+	}()
+	go func() {
+		defer wg.Done()
+		p, perr = drv.Probe(u)
+	}()
+	wg.Wait()
 	if rerr != nil {
 		return item, rerr
 	}
-	p, perr := drv.Probe(u)
 	if perr != nil {
 		return item, perr
 	}
@@ -155,6 +197,8 @@ func upgradeOne(rootDir string, cfg config, overrideDir string, u Unit, want str
 	// 写锁
 	resolved.UpdatedBy = cfg.machineName()
 	resolved.UpdatedAt = nowUTC()
+	toolUpgradeGitMu.Lock()
+	defer toolUpgradeGitMu.Unlock()
 	if serr := saveUnit(rootDir, resolved); serr != nil {
 		return item, serr
 	}

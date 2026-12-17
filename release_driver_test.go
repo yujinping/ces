@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // fakeGitHub 模拟 GitHub release API + sums + 资产下载。
@@ -22,6 +23,16 @@ type fakeGitHub struct {
 	srv       *httptest.Server
 	releases  map[string]map[string][]byte // tag -> asset name -> content
 	downloads atomic.Int32
+}
+
+func (fg *fakeGitHub) bestTag() string {
+	best := ""
+	for tag := range fg.releases {
+		if best == "" || compareVersion(strings.TrimPrefix(tag, "v"), strings.TrimPrefix(best, "v")) > 0 {
+			best = tag
+		}
+	}
+	return best
 }
 
 func newFakeGitHub(t *testing.T, releases map[string]map[string][]byte) *fakeGitHub {
@@ -32,17 +43,10 @@ func newFakeGitHub(t *testing.T, releases map[string]map[string][]byte) *fakeGit
 		switch {
 		case strings.HasPrefix(path, "/repos/") && strings.HasSuffix(path, "/releases/latest"):
 			// 最新 = 版本号最大的 tag
-			tags := make([]string, 0, len(fg.releases))
-			for tag := range fg.releases {
-				tags = append(tags, tag)
-			}
-			best := ""
-			for _, tag := range tags {
-				if best == "" || compareVersion(strings.TrimPrefix(tag, "v"), strings.TrimPrefix(best, "v")) > 0 {
-					best = tag
-				}
-			}
-			fg.writeRelease(w, best)
+			fg.writeRelease(w, fg.bestTag())
+		case strings.HasSuffix(path, "/releases/latest"):
+			// github.com/<repo>/releases/latest 的网页跳转（不经过 API）
+			http.Redirect(w, r, strings.TrimSuffix(path, "/latest")+"/tag/"+fg.bestTag(), http.StatusFound)
 		case strings.Contains(path, "/releases/tags/"):
 			fg.writeRelease(w, path[strings.Index(path, "/releases/tags/")+len("/releases/tags/"):])
 		case strings.HasPrefix(path, "/dl/"):
@@ -65,6 +69,7 @@ func newFakeGitHub(t *testing.T, releases map[string]map[string][]byte) *fakeGit
 		}
 	}))
 	t.Cleanup(fg.srv.Close)
+	t.Setenv("CES_GH_WEB", fg.srv.URL)
 	return fg
 }
 
@@ -141,7 +146,7 @@ func TestReleaseResolveLatest(t *testing.T) {
 		return map[string][]byte{name: bin, "SHA256SUMS": sumsFor(map[string][]byte{name: bin})}
 	}
 	fg := newFakeGitHub(t, map[string]map[string][]byte{"v1.0.0": mk("1.0.0"), "v1.2.0": mk("1.2.0")})
-	cfg := testConfig(fg.srv.URL, "")
+	cfg := testConfig(fg.srv.URL, fg.srv.URL)
 	drv := newReleaseDriver(cfg)
 
 	u := demoUnit("")
@@ -431,5 +436,71 @@ func TestPlanBlockedWhenManagedByNpm(t *testing.T) {
 	}
 	if pl.Action != ActionBlocked {
 		t.Fatalf("托管型应 blocked，实际 %q (%s)", pl.Action, pl.Reason)
+	}
+}
+
+func TestFetchReleaseRateLimitHint(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-RateLimit-Remaining", "0")
+		w.Header().Set("X-RateLimit-Reset", fmt.Sprintf("%d", time.Now().Add(10*time.Minute).Unix()))
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"message":"API rate limit exceeded for 1.2.3.4"}`))
+	}))
+	defer srv.Close()
+	d := newReleaseDriver(testConfig(srv.URL, ""))
+	_, err := d.fetchRelease("o/r", "")
+	if err == nil || !strings.Contains(err.Error(), "限流") || !strings.Contains(err.Error(), "GITHUB_TOKEN") {
+		t.Fatalf("403 应提示限流和自救办法: %v", err)
+	}
+}
+
+func TestAuthorizeOnlySendsTokenToGitHubAPI(t *testing.T) {
+	t.Setenv("GITHUB_TOKEN", "sekret")
+	d := newReleaseDriver(defaultConfig())
+	apiReq, _ := http.NewRequest(http.MethodGet, "https://api.github.com/repos/o/r", nil)
+	d.authorize(apiReq)
+	if got := apiReq.Header.Get("Authorization"); got != "Bearer sekret" {
+		t.Fatalf("api.github.com 应带 token: %q", got)
+	}
+	other, _ := http.NewRequest(http.MethodGet, "https://mirror.example/https://api.github.com/repos/o/r", nil)
+	d.authorize(other)
+	if got := other.Header.Get("Authorization"); got != "" {
+		t.Fatalf("第三方镜像不该收到 token: %q", got)
+	}
+}
+
+// Resolve 全程不应碰 api.github.com：latest 走 releases/latest 跳转，校验和走 releases/download。
+func TestReleaseResolveDoesNotCallAPI(t *testing.T) {
+	plat := currentPlatform()
+	bin := fakeBinary("1.2.0")
+	asset := "demo-1.2.0-" + plat + ".bin"
+	var apiHits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/repos/"):
+			apiHits.Add(1)
+			w.WriteHeader(http.StatusForbidden)
+		case strings.HasSuffix(r.URL.Path, "/releases/latest"):
+			http.Redirect(w, r, strings.TrimSuffix(r.URL.Path, "/latest")+"/tag/v1.2.0", http.StatusFound)
+		case strings.Contains(r.URL.Path, "/releases/download/v1.2.0/SHA256SUMS"):
+			_, _ = w.Write(sumsFor(map[string][]byte{asset: bin}))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	t.Setenv("CES_GH_WEB", srv.URL)
+	drv := newReleaseDriver(testConfig(srv.URL, srv.URL))
+	for _, want := range []string{"", "1.2.0"} {
+		resolved, err := drv.Resolve(demoUnit(""), want)
+		if err != nil {
+			t.Fatalf("Resolve(%q): %v", want, err)
+		}
+		if resolved.Version != "1.2.0" || resolved.Artifacts[plat].Name != asset {
+			t.Fatalf("Resolve(%q) 不对: %+v", want, resolved)
+		}
+	}
+	if apiHits.Load() != 0 {
+		t.Fatalf("Resolve 不该打 api.github.com，实际 %d 次", apiHits.Load())
 	}
 }
