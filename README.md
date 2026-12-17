@@ -21,7 +21,7 @@ Computer Environment Sync：把**技能**（`skills.lock.d/`）与 **CLI 工具*
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/yujinping/ces/main/install.sh | sh
-# -> ~/.local/bin/skills
+# -> /usr/local/bin/ces（无写权限时设 BIN_DIR=~/.local/bin）
 ```
 
 或者从源码构建：
@@ -29,7 +29,7 @@ curl -fsSL https://raw.githubusercontent.com/yujinping/ces/main/install.sh | sh
 ```bash
 make build                                    # -> bin/ces
 go install github.com/yujinping/ces@latest    # -> $(go env GOPATH)/bin/ces
-go build -o ~/.local/bin/ces .
+go build -o /usr/local/bin/ces .
 ```
 
 ## 作者机
@@ -272,7 +272,7 @@ index = "https://example.com/skills.json"
 make build   # bin/ces
 make e2e     # 本地 file:// 仓库跑完整场景
 make check   # vet + test + e2e
-make install # -> ~/.local/bin/skills
+make install # -> /usr/local/bin/ces（BIN_DIR 可覆盖）
 ```
 
 版本号取自 git tag，构建时注入；发版打 `v*` tag。

@@ -1,9 +1,9 @@
 #!/bin/sh
-# 安装 skills 最新 Release 到 ~/.local/bin（BIN_DIR 可覆盖）。
+# 安装 ces 最新 Release 到 /usr/local/bin（BIN_DIR 可覆盖）。
 set -eu
 
 REPO="yujinping/ces"
-BIN_DIR="${BIN_DIR:-$HOME/.local/bin}"
+BIN_DIR="${BIN_DIR:-/usr/local/bin}"
 
 os=$(uname -s | tr 'A-Z' 'a-z')
 case "$os" in
@@ -56,11 +56,15 @@ if [ -n "$sums" ]; then
 fi
 
 mkdir -p "$BIN_DIR"
+if [ ! -w "$BIN_DIR" ]; then
+	echo "无法写入 $BIN_DIR；请用 sudo 运行，或设置 BIN_DIR=~/.local/bin" >&2
+	exit 1
+fi
 chmod +x "$tmp"
 mv "$tmp" "$BIN_DIR/ces"
 echo "已安装 $tag 到 $BIN_DIR/ces"
 
 case ":$PATH:" in
 *":$BIN_DIR:"*) ;;
-*) echo "提示：把 $BIN_DIR 加入 PATH 后即可直接运行 skills" ;;
+*) echo "提示：把 $BIN_DIR 加入 PATH 后即可直接运行 ces" ;;
 esac

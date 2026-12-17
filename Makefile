@@ -4,7 +4,7 @@ BIN := bin/ces
 # 注意：main.go 里的默认值要跟 tag 一起改，go build 不经 ldflags 时用的就是它。
 VERSION ?= $(or $(shell git describe --tags --abbrev=0 2>/dev/null | sed 's/^v//'),0.0.1)
 LDFLAGS := -s -w -X main.version=$(VERSION)
-BIN_DIR ?= $(HOME)/.local/bin
+BIN_DIR ?= /usr/local/bin
 PLATFORMS := darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd64
 
 .PHONY: build e2e vet test fmt check install release clean
@@ -26,7 +26,7 @@ check: vet test e2e
 fmt:
 	gofmt -w .
 
-# 与 install.sh 保持一致，默认装到 ~/.local/bin。
+# 与 install.sh 保持一致，默认装到 /usr/local/bin；无写权限时可传 BIN_DIR=~/.local/bin。
 install: build
 	install -m 0755 $(BIN) "$(BIN_DIR)/ces"
 	@"$(BIN_DIR)/ces" --version

@@ -33,10 +33,12 @@ func TestReleasePipelineUsesCes(t *testing.T) {
 	cases := []struct{ file, want string }{
 		{"go.mod", "module github.com/yujinping/ces"},
 		{"Makefile", "BIN := bin/ces"},
+		{"Makefile", "BIN_DIR ?= /usr/local/bin"},
 		{"Makefile", "dist/ces-"},
 		{"install.sh", `REPO="yujinping/ces"`},
 		{"install.sh", `asset="ces-$os-$arch"`},
 		{"install.sh", `mv "$tmp" "$BIN_DIR/ces"`},
+		{"install.sh", `BIN_DIR="${BIN_DIR:-/usr/local/bin}"`},
 		{".github/workflows/release.yml", `out="ces-`},
 		{"e2e.sh", "/bin/ces"},
 		{"e2e.sh", "CES_CACHE"},
