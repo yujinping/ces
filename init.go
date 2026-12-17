@@ -10,13 +10,13 @@ import (
 )
 
 // cmdInit 为新机器写用户配置（~/.config/ces/config.toml）：
-// 仓库根 + remote + 机器名，可选安装目录。
+// 集合仓库 + workspace + 机器名，可选安装目录。
 func cmdInit(args []string) int {
 	fs := flag.NewFlagSet("init", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
-	rootDir := fs.String("root", "", "仓库根目录（config root，等同 --root）")
-	repo := fs.String("repo", "", "技能仓库地址（remote.repo）")
-	ref := fs.String("ref", "main", "技能仓库 ref（remote.ref）")
+	rootDir := fs.String("root", "", "本地工作副本目录（workspace.root）")
+	repo := fs.String("repo", "", "集合仓库地址（repository.repo）")
+	ref := fs.String("ref", "main", "集合仓库分支（repository.ref）")
 	installDir := fs.String("dir", "", "技能安装目录（install.dir，默认 ~/.agents/skills）")
 	machine := fs.String("machine", "", "机器名（machine.name，默认主机名）")
 	cfgPath := fs.String("config", "", "配置文件路径（默认 ~/.config/ces/config.toml）")
@@ -26,7 +26,7 @@ func cmdInit(args []string) int {
 		return 2
 	}
 	if fs.NArg() != 0 {
-		return fail(fmt.Errorf("用法: ces init [--root DIR] [--repo URL] [--ref REF] [--dir DIR] [--machine NAME]"))
+		return fail(fmt.Errorf("用法: ces init [--repo URL] [--root DIR] [--ref REF] [--dir DIR] [--machine NAME]"))
 	}
 
 	path := strings.TrimSpace(*cfgPath)
@@ -87,12 +87,12 @@ func cmdInit(args []string) int {
 
 	if *jsonOut {
 		printJSON(struct {
-			Path       string `json:"path"`
-			Root       string `json:"root,omitempty"`
-			Repo       string `json:"repo"`
-			Ref        string `json:"ref"`
-			Machine    string `json:"machine"`
-			InstallDir string `json:"install_dir,omitempty"`
+			Path          string `json:"path"`
+			WorkspaceRoot string `json:"workspace_root,omitempty"`
+			Repository    string `json:"repository,omitempty"`
+			Ref           string `json:"ref,omitempty"`
+			Machine       string `json:"machine"`
+			InstallDir    string `json:"install_dir,omitempty"`
 		}{path, rootVal, repoVal, refVal, name, installVal})
 		return 0
 	}
@@ -103,16 +103,17 @@ func cmdInit(args []string) int {
 // renderInitConfig 生成最小可读的 TOML；只写用户给出的字段，空段省略。
 func renderInitConfig(root, machine, repo, ref, installDir string) string {
 	var b strings.Builder
+	if repo != "" {
+		b.WriteString("[repository]\n")
+		b.WriteString("repo = " + strconv.Quote(repo) + "\n")
+		b.WriteString("ref = " + strconv.Quote(ref) + "\n\n")
+	}
 	if root != "" {
+		b.WriteString("[workspace]\n")
 		b.WriteString("root = " + strconv.Quote(root) + "\n\n")
 	}
 	b.WriteString("[machine]\n")
 	b.WriteString("name = " + strconv.Quote(machine) + "\n")
-	if repo != "" {
-		b.WriteString("\n[remote]\n")
-		b.WriteString("repo = " + strconv.Quote(repo) + "\n")
-		b.WriteString("ref = " + strconv.Quote(ref) + "\n")
-	}
 	if installDir != "" {
 		b.WriteString("\n[install]\n")
 		b.WriteString("dir = " + strconv.Quote(installDir) + "\n")

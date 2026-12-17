@@ -63,6 +63,14 @@ func gitEnv() []string {
 
 // runGit 执行 git，返回 trim 后的 stdout；失败时返回 stderr。
 func runGit(dir string, args ...string) (string, error) {
+	out, err := runGitOutput(dir, args...)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+func runGitOutput(dir string, args ...string) ([]byte, error) {
 	cmd := exec.Command("git", args...)
 	if dir != "" {
 		cmd.Dir = dir
@@ -76,9 +84,9 @@ func runGit(dir string, args ...string) (string, error) {
 		if msg == "" {
 			msg = err.Error()
 		}
-		return "", fmt.Errorf("%s", msg)
+		return nil, fmt.Errorf("%s", msg)
 	}
-	return strings.TrimSpace(stdout.String()), nil
+	return stdout.Bytes(), nil
 }
 
 func (g *gitRunner) mirrorDir(repo string) string {

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -18,16 +17,24 @@ type syncItem struct {
 	Detail string `json:"detail,omitempty"`
 }
 
-// cmdSync 把 lock 部署到安装目录：强制覆盖，managed 技能若是软链则换成真实目录。
-// 作者模式读本地仓库 lock；消费模式用 --from / 用户配置的 remote.repo 读远端 lock。
+// cmdSyncSkills 把技能锁部署到安装目录：默认读配置的集合仓库；显式 --root 时才读本地 checkout。
 func cmdSyncSkills(args []string) int {
+	return syncSkillsCommand(args, nil)
+}
+
+func syncSkillsWithRepository(ctx *managedRepository, args []string) int {
+	return syncSkillsCommand(args, ctx)
+}
+
+func syncSkillsCommand(args []string, preset *managedRepository) int {
 	fs := flag.NewFlagSet("sync", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	root, jsonOut := commonFlags(fs)
-	from := fs.String("from", "", "远端技能仓库 URL（省略时用本地仓库或用户配置的 remote.repo）")
+	repositoryFlag := fs.String("repository", "", "集合仓库 URL（默认用用户配置 [repository].repo）")
+	from := fs.String("from", "", "--repository 的旧别名")
 	ref := fs.String("ref", "", "远端 ref（默认配置值或 main）")
 	dir := fs.String("dir", "", "安装目录（默认配置 [install].dir）")
-	cfgPath := fs.String("config", "", "配置文件（默认仓库 config 或 ~/.config/ces/config.toml）")
+	cfgPath := fs.String("config", "", "用户配置文件（默认 ~/.config/ces/config.toml）")
 	only := fs.String("only", "all", "同步范围 all|skills|tools（由 cmdSync 分发）")
 	_ = only
 	dry := fs.Bool("dry-run", false, "只显示计划，不改文件")
@@ -38,62 +45,88 @@ func cmdSyncSkills(args []string) int {
 		return 2
 	}
 
-	rootDir, rootErr := resolveRoot(*root, *cfgPath)
-	if rootErr != nil && !errors.Is(rootErr, errRootNotFound) {
-		return fail(rootErr)
-	}
-	remoteMode := *from != ""
-
+	localMode := strings.TrimSpace(*root) != ""
 	var a *app
 	var cfg config
-	var cfgUsed string
-	var err error
-	if !remoteMode && rootErr == nil {
-		a, err = newApp(rootDir)
+	var rootDir string
+	if localMode {
+		userCfg, _, err := loadUserConfig(*cfgPath)
+		if err != nil {
+			return fail(err)
+		}
+		rootDir, err = findRoot(expandHome(*root))
+		if err != nil {
+			return fail(fmt.Errorf("--root %s: %w", *root, err))
+		}
+		a, err = newApp(rootDir, *cfgPath)
 		if err != nil {
 			return fail(err)
 		}
 		defer a.close()
-		cfg, cfgUsed, err = loadConfig(a.root, *cfgPath)
-		if err != nil {
-			return fail(err)
+		repoCfg, repoPath, cerr := loadConfig(a.root, "")
+		if cerr != nil {
+			return fail(cerr)
+		}
+		merged, warnings := mergeMachineConfig(userCfg, repoCfg, repoPath)
+		cfg = merged
+		for _, warning := range warnings {
+			fmt.Fprintln(os.Stderr, "提示:", warning)
 		}
 	} else {
-		remoteMode = true
-		cfg, cfgUsed, err = loadUserConfig(*cfgPath)
-		if err != nil {
-			return fail(err)
+		repoOverride := strings.TrimSpace(*repositoryFlag)
+		if *from != "" {
+			if repoOverride != "" && repoOverride != *from {
+				return fail(fmt.Errorf("--from 与 --repository 不能同时指定不同地址"))
+			}
+			repoOverride = *from
+			if preset == nil {
+				fmt.Fprintln(os.Stderr, "提示: --from 已弃用，请改用 --repository")
+			}
 		}
+		ctx := preset
+		if ctx == nil {
+			var lerr error
+			ctx, lerr = loadManagedRepository(repoOverride, *ref, *cfgPath)
+			if lerr != nil {
+				return fail(lerr)
+			}
+		}
+		cfg = ctx.cfg
+		rootDir = ""
+		// The local git runner is only used to export skill trees from the resolved commit.
+		g, gerr := newGitRunner()
+		if gerr != nil {
+			return fail(gerr)
+		}
+		return runSyncSkills(args, false, nil, ctx, g, cfg, *dir, *dry, *prune, *noPrune, *jobsFlag, *jsonOut, *root, *ref)
 	}
-
-	repo := *from
-	if remoteMode && repo == "" {
-		repo = cfg.remoteRepo()
-	}
-	repo = expandHome(repo)
-	refVal := *ref
-	if remoteMode && refVal == "" {
-		refVal = cfg.remoteRef()
-	}
-	if remoteMode && repo == "" {
-		return fail(fmt.Errorf("未配置远端技能仓库：写 %s 的 [remote] repo，或加 --from URL", cfgUsed))
-	}
-
-	installDir := *dir
-	if installDir == "" {
-		installDir = cfg.installDir()
-	}
-	installDir = expandHome(installDir)
 
 	var g *gitRunner
 	if a != nil {
 		g = a.git
 	} else {
-		g, err = newGitRunner()
-		if err != nil {
-			return fail(err)
+		var gerr error
+		g, gerr = newGitRunner()
+		if gerr != nil {
+			return fail(gerr)
 		}
 	}
+
+	return runSyncSkills(args, false, a, nil, g, cfg, *dir, *dry, *prune, *noPrune, *jobsFlag, *jsonOut, rootDir, *ref)
+}
+
+func runSyncSkills(_ []string, _ bool, a *app, ctx *managedRepository, g *gitRunner, cfg config, dirFlag string, dry, prune, noPrune bool, jobsFlag int, jsonOut bool, workspace, refFlag string) int {
+	remoteMode := ctx != nil
+	repo, refVal, remoteCommit := "", "", ""
+	if remoteMode {
+		repo, refVal, remoteCommit = ctx.target.Repo, ctx.target.Ref, ctx.snapshot.Commit()
+	}
+
+	installDir := dirFlag
+	if installDir == "" {
+		installDir = cfg.installDir()
+	}
+	installDir = expandHome(installDir)
 
 	temps := []string{}
 	var tempsMu sync.Mutex
@@ -114,7 +147,6 @@ func cmdSyncSkills(args []string) int {
 	}
 
 	var plan []Entry
-	var remoteCommit string
 	if remoteMode {
 		sha, _, lerr := g.lsRemote(repo, refVal)
 		if lerr != nil {
@@ -133,7 +165,7 @@ func cmdSyncSkills(args []string) int {
 	drv := newSkillDriver(a, g, repo, remoteCommit, installDir, remoteMode, newTemp, plan)
 
 	// 先亮出来源和安装目录：拉取/解包可能耗时几十秒，否则看起来像卡死。
-	if !*jsonOut {
+	if !jsonOut {
 		if remoteMode {
 			fmt.Printf("同步来源: %s@%s (%s)\n", repo, refVal, shortSHA(remoteCommit))
 		} else if a != nil {
@@ -142,19 +174,19 @@ func cmdSyncSkills(args []string) int {
 		fmt.Printf("安装目录: %s\n", installDir)
 	}
 
-	if !*dry {
+	if !dry {
 		converted, cerr := drv.Prepare()
 		if cerr != nil {
 			return fail(cerr)
 		}
-		if converted && !*jsonOut {
+		if converted && !jsonOut {
 			fmt.Printf("安装目录: %s 已替换为真实目录\n", installDir)
 		}
-	} else if fi, lerr := os.Lstat(installDir); lerr == nil && fi.Mode()&os.ModeSymlink != 0 && !*jsonOut {
+	} else if fi, lerr := os.Lstat(installDir); lerr == nil && fi.Mode()&os.ModeSymlink != 0 && !jsonOut {
 		fmt.Printf("安装目录: %s 是软链，将删除软链并写真实目录\n", installDir)
 	}
 
-	jobs := resolveJobs(*jobsFlag, len(plan))
+	jobs := resolveJobs(jobsFlag, len(plan))
 	runOne := func(e Entry) syncItem {
 		item := syncItem{Name: e.Name, Source: sourceOf(e), Action: "installed"}
 		u := skillUnit(e, installDir)
@@ -173,7 +205,7 @@ func cmdSyncSkills(args []string) int {
 		if err != nil {
 			return failOne(err)
 		}
-		if *dry {
+		if dry {
 			item.Action = "planned"
 			item.Detail = pl.Reason
 			if fi, lerr := os.Lstat(target); lerr == nil && fi.Mode()&os.ModeSymlink != 0 {
@@ -181,7 +213,7 @@ func cmdSyncSkills(args []string) int {
 			}
 			return item
 		}
-		if err := drv.Apply(u, pl, ApplyOpts{DryRun: *dry, Backup: true}); err != nil {
+		if err := drv.Apply(u, pl, ApplyOpts{DryRun: dry, Backup: true}); err != nil {
 			return failOne(err)
 		}
 		if err := drv.Verify(u); err != nil {
@@ -191,7 +223,7 @@ func cmdSyncSkills(args []string) int {
 	}
 
 	results := make([]syncItem, len(plan))
-	if *dry {
+	if dry {
 		for i, e := range plan {
 			results[i] = runOne(e)
 		}
@@ -203,7 +235,7 @@ func cmdSyncSkills(args []string) int {
 			progress++
 			wg.Add(1)
 			sem <- struct{}{}
-			if !*jsonOut {
+			if !jsonOut {
 				fmt.Fprintf(os.Stderr, "[%d/%d] %s（%s）\n", progress, len(plan), e.Name, sourceOf(e))
 			}
 			go func(i int, e Entry) {
@@ -224,7 +256,7 @@ func cmdSyncSkills(args []string) int {
 	// 清理：只删“上次 sync 装过、本次 lock 已不再包含”的目录；
 	// 没有本地记录时只安装，不删除任何东西。
 	pruned := []string{}
-	pruneEnabled := *prune && !*noPrune
+	pruneEnabled := prune && !noPrune
 	lockNames := make(map[string]bool, len(plan))
 	for _, e := range plan {
 		lockNames[e.Name] = true
@@ -236,7 +268,7 @@ func cmdSyncSkills(args []string) int {
 	preserveManifest := pruneEnabled && hadManifest && len(plan) == 0 && len(managed) > 0
 	if pruneEnabled && hadManifest {
 		if preserveManifest {
-			if !*jsonOut {
+			if !jsonOut {
 				fmt.Fprintln(os.Stderr, "提示: lock 中没有技能，跳过清理（避免误删安装目录）")
 			}
 		} else {
@@ -251,9 +283,9 @@ func cmdSyncSkills(args []string) int {
 					}
 					return fail(lerr)
 				}
-				if *dry {
+				if dry {
 					pruned = append(pruned, name)
-					if !*jsonOut {
+					if !jsonOut {
 						fmt.Printf("%s: 将清理（不在 lock 中）\n", name)
 					}
 					continue
@@ -264,14 +296,14 @@ func cmdSyncSkills(args []string) int {
 					continue
 				}
 				pruned = append(pruned, name)
-				if !*jsonOut {
+				if !jsonOut {
 					fmt.Printf("%s: 已清理（不在 lock 中）\n", name)
 				}
 			}
 			sort.Strings(pruned)
 		}
 	}
-	if !*dry && !preserveManifest {
+	if !dry && !preserveManifest {
 		names := make([]string, 0, len(plan))
 		for _, e := range plan {
 			names = append(names, e.Name)
@@ -281,7 +313,7 @@ func cmdSyncSkills(args []string) int {
 		}
 	}
 
-	if *jsonOut {
+	if jsonOut {
 		printJSON(struct {
 			Mode       string     `json:"mode"` // local | remote
 			Repo       string     `json:"repo,omitempty"`
@@ -291,7 +323,7 @@ func cmdSyncSkills(args []string) int {
 			DryRun     bool       `json:"dry_run,omitempty"`
 			Pruned     []string   `json:"pruned,omitempty"`
 			Skills     []syncItem `json:"skills"`
-		}{syncMode(remoteMode), repo, refVal, remoteCommit, installDir, *dry, pruned, results})
+		}{syncMode(remoteMode), repo, refVal, remoteCommit, installDir, dry, pruned, results})
 	} else {
 		installed := 0
 		for _, r := range results {
@@ -304,7 +336,7 @@ func cmdSyncSkills(args []string) int {
 				installed++
 			}
 		}
-		if !*dry {
+		if !dry {
 			if installed > 0 {
 				fmt.Printf("已安装 %d 个技能，安装目录 %s\n", installed, installDir)
 			}

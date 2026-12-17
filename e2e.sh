@@ -163,7 +163,7 @@ fi
 say "10. 消费端：从远端仓库 sync，无本地 clone"
 gitsave "$REPO" "author snapshot"
 cat >"$HOME/.config/ces/config.toml" <<EOF
-[remote]
+[repository]
 repo = "file://$REPO"
 ref = "main"
 
@@ -175,6 +175,18 @@ expect 0 "$BIN" sync
 [ -f "$WORK/install2/local/SKILL.md" ] || fail "消费端未安装 builtin"
 [ -f "$WORK/install2/another/SKILL.md" ] || fail "消费端未安装 another"
 [ -e "$WORK/repo-clone" ] && fail "不应创建额外 clone"
+
+say "10b. 旧 [remote] 配置仍兼容"
+cat >"$WORK/legacy-remote.toml" <<EOF
+[remote]
+repo = "file://$REPO"
+ref = "main"
+
+[install]
+dir = "$WORK/install-legacy-remote"
+EOF
+expect 0 "$BIN" sync --config "$WORK/legacy-remote.toml"
+[ -f "$WORK/install-legacy-remote/remote/SKILL.md" ] || fail "旧 [remote] 配置未生效"
 
 say "11. 消费端 --from 覆盖配置"
 expect 0 "$BIN" sync --from "file://$REPO" --ref main --dir "$WORK/install3"
@@ -262,16 +274,36 @@ grep -q 'name = "e2e-mini"' "$WORK/init-config.toml" || fail "init 配置缺机�
 expect 0 "$BIN" sync --config "$WORK/init-config.toml"
 [ -f "$WORK/install-init/remote/SKILL.md" ] || fail "init 后 sync 未安装技能"
 
-say "19. 用户配置 root：不带 --root 也能用"
+say "19. [workspace].root 只用于本地编辑和显式 --root"
 expect 0 "$BIN" init --root "$REPO" --config "$WORK/root-config.toml"
-grep -q "^root = \"$REPO\"" "$WORK/root-config.toml" || fail "init 未写 root"
-expect 0 "$BIN" sync --config "$WORK/root-config.toml" --dir "$WORK/install-root"
-[ -f "$WORK/install-root/remote/SKILL.md" ] || fail "配置 root 未生效"
-cat >"$HOME/.config/ces/config.toml" <<EOF
-root = "$REPO"
+grep -q '^\[workspace\]' "$WORK/root-config.toml" || fail "init 未写 [workspace]"
+grep -q "root = \"$REPO\"" "$WORK/root-config.toml" || fail "init 未写 workspace.root"
+expect 2 "$BIN" sync --config "$WORK/root-config.toml" --dir "$WORK/install-root"
+expect 0 "$BIN" sync --config "$WORK/root-config.toml" --root "$REPO" --dir "$WORK/install-root"
+[ -f "$WORK/install-root/remote/SKILL.md" ] || fail "显式 --root 未使用 workspace"
+
+say "20. [workspace].root 不影响默认 sync"
+mkdir -p "$WORK/other"
+gitinit "$WORK/other"
+skill "$WORK/other" onlyws "workspace only"
+gitsave "$WORK/other" "workspace skill"
+expect 0 "$BIN" update --root "$WORK/other"
+cat >"$WORK/isolate-config.toml" <<EOF
+[repository]
+repo = "file://$REPO"
+ref = "main"
+
+[workspace]
+root = "$WORK/other"
+
+[install]
+dir = "$WORK/install-isolate"
 EOF
-expect 0 "$BIN" sync
-[ -f "$HOME/.agents/skills/remote/SKILL.md" ] || fail "~/.config/ces/config.toml 的 root 未生效"
+expect 0 "$BIN" sync --config "$WORK/isolate-config.toml"
+[ -f "$WORK/install-isolate/remote/SKILL.md" ] || fail "默认 sync 未使用 repository"
+[ -e "$WORK/install-isolate/onlyws" ] && fail "默认 sync 误用了 workspace"
+expect 0 "$BIN" sync --config "$WORK/isolate-config.toml" --root "$WORK/other" --dir "$WORK/install-ws"
+[ -f "$WORK/install-ws/onlyws/SKILL.md" ] || fail "显式 sync --root 未使用 workspace"
 
 if [ "$FAILED" -ne 0 ]; then
 	echo

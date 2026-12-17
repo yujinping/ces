@@ -40,14 +40,14 @@ func TestAdoptReleaseDiscoversSourceTemplate(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if code := cmdToolAdopt([]string{"--root", root, "demo", "--repo", "o/r"}); code != 0 {
+	t.Setenv("CES_CACHE", t.TempDir())
+	t.Setenv("CES_STATE", t.TempDir())
+	origin := makeOriginFromWorkspace(t, root)
+	cfgPath := writeRepositoryUserConfig(t, origin, "main", t.TempDir(), fg.srv.URL)
+	if code := cmdToolAdopt([]string{"--config", cfgPath, "demo", "--repo", "o/r"}); code != 0 {
 		t.Fatalf("adopt 退出码 %d", code)
 	}
-	units, err := loadToolsDir(root)
-	if err != nil || len(units) != 1 {
-		t.Fatalf("adopt 应生成一条 tools.lock.d: %v %+v", err, units)
-	}
-	u := units[0]
+	u := remoteToolUnit(t, origin, "demo")
 	if u.Manager != "release" || u.Version != version || u.Install.Cmd != "demo" {
 		t.Fatalf("adopt 字段不对: %+v", u)
 	}
@@ -76,21 +76,20 @@ func TestAdoptNpmInfersPackageFromPath(t *testing.T) {
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 	root := t.TempDir()
-	if code := cmdToolAdopt([]string{"--root", root, "lint", "--check"}); code != 0 {
+	t.Setenv("CES_CACHE", t.TempDir())
+	t.Setenv("CES_STATE", t.TempDir())
+	origin := makeOriginFromWorkspace(t, root)
+	cfgPath := writeRepositoryUserConfig(t, origin, "main", t.TempDir(), "http://127.0.0.1:1")
+	if code := cmdToolAdopt([]string{"--config", cfgPath, "lint", "--check"}); code != 0 {
 		t.Fatalf("adopt --check 退出码 %d", code)
 	}
-	// --check 不写文件
-	if _, err := os.Stat(filepath.Join(root, toolsDirName, "lint.json")); !os.IsNotExist(err) {
-		t.Fatalf("--check 不应写文件: %v", err)
+	if got := mustGit(t, origin, "ls-tree", "-r", "--name-only", "main"); strings.Contains(got, "lint.json") {
+		t.Fatalf("--check 不应发布: %s", got)
 	}
-	if code := cmdToolAdopt([]string{"--root", root, "lint"}); code != 0 {
+	if code := cmdToolAdopt([]string{"--config", cfgPath, "lint"}); code != 0 {
 		t.Fatalf("adopt 退出码 %d", code)
 	}
-	units, err := loadToolsDir(root)
-	if err != nil || len(units) != 1 {
-		t.Fatalf("adopt 未生成文件: %v", err)
-	}
-	u := units[0]
+	u := remoteToolUnit(t, origin, "lint")
 	if u.Manager != "npm" || u.Source.Package != "@scope/lint" || u.Version != "1.2.3" {
 		t.Fatalf("npm 归类不对: %+v", u)
 	}
@@ -108,12 +107,16 @@ func TestAdoptBrewInfersFormula(t *testing.T) {
 	}
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	root := t.TempDir()
-	if code := cmdToolAdopt([]string{"--root", root, "jq"}); code != 0 {
+	t.Setenv("CES_CACHE", t.TempDir())
+	t.Setenv("CES_STATE", t.TempDir())
+	origin := makeOriginFromWorkspace(t, root)
+	cfgPath := writeRepositoryUserConfig(t, origin, "main", t.TempDir(), "http://127.0.0.1:1")
+	if code := cmdToolAdopt([]string{"--config", cfgPath, "jq"}); code != 0 {
 		t.Fatalf("adopt 退出码 %d", code)
 	}
-	units, _ := loadToolsDir(root)
-	if len(units) != 1 || units[0].Manager != "brew" || units[0].Source.Formula != "jq" {
-		t.Fatalf("brew 归类不对: %+v", units)
+	u := remoteToolUnit(t, origin, "jq")
+	if u.Manager != "brew" || u.Source.Formula != "jq" {
+		t.Fatalf("brew 归类不对: %+v", u)
 	}
 }
 
@@ -122,8 +125,12 @@ func TestAdoptCheckPrintsJSON(t *testing.T) {
 	writeExecutable(t, filepath.Join(binDir, "demo"), `echo "demo 2.0.0"`)
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	root := t.TempDir()
+	t.Setenv("CES_CACHE", t.TempDir())
+	t.Setenv("CES_STATE", t.TempDir())
+	origin := makeOriginFromWorkspace(t, root)
+	cfgPath := writeRepositoryUserConfig(t, origin, "main", t.TempDir(), "http://127.0.0.1:1")
 	out := captureStdout(t, func() {
-		if code := cmdToolAdopt([]string{"--root", root, "--json", "demo", "--manager", "release", "--repo", "o/r", "--asset", "demo-$VERSION-$OS-$ARCH", "--sums", "SHA256SUMS"}); code != 0 {
+		if code := cmdToolAdopt([]string{"--config", cfgPath, "--json", "demo", "--manager", "release", "--repo", "o/r", "--asset", "demo-$VERSION-$OS-$ARCH", "--sums", "SHA256SUMS"}); code != 0 {
 			t.Fatalf("adopt --json 退出码 %d", code)
 		}
 	})
@@ -144,14 +151,14 @@ func TestAdoptCesDefaultsSelfUpdate(t *testing.T) {
 	writeExecutable(t, filepath.Join(binDir, "ces"), `echo "ces 0.5.0"`)
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	root := t.TempDir()
-	if code := cmdToolAdopt([]string{"--root", root, "--manager", "self", "ces"}); code != 0 {
+	t.Setenv("CES_CACHE", t.TempDir())
+	t.Setenv("CES_STATE", t.TempDir())
+	origin := makeOriginFromWorkspace(t, root)
+	cfgPath := writeRepositoryUserConfig(t, origin, "main", t.TempDir(), "http://127.0.0.1:1")
+	if code := cmdToolAdopt([]string{"--config", cfgPath, "--manager", "self", "ces"}); code != 0 {
 		t.Fatalf("adopt ces 退出码 %d", code)
 	}
-	units, err := loadToolsDir(root)
-	if err != nil || len(units) != 1 {
-		t.Fatalf("未生成 ces 锁: %v %+v", err, units)
-	}
-	u := units[0]
+	u := remoteToolUnit(t, origin, "ces")
 	if u.ID != "ces" || u.Manager != "self" || u.Source.Repo != "yujinping/ces" {
 		t.Fatalf("ces 默认字段不对: %+v", u)
 	}

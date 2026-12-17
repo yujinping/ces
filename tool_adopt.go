@@ -19,15 +19,16 @@ import (
 func cmdToolAdopt(args []string) int {
 	fs := flag.NewFlagSet("tool adopt", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
-	root, jsonOut := commonFlags(fs)
-	cfgPath := fs.String("config", "", "配置文件（默认仓库 config 或 ~/.config/ces/config.toml）")
+	collectionRepo, collectionRef := addRepositoryFlags(fs)
+	cfgPath := fs.String("config", "", "用户配置文件（默认 ~/.config/ces/config.toml）")
 	managerFlag := fs.String("manager", "", "覆盖自动归类（release / npm / brew / self）")
 	repoFlag := fs.String("repo", "", "GitHub 仓库 owner/name（release / self）")
 	tagFlag := fs.String("tag", "", "tag 模板（默认从 release 推断，如 v$VERSION）")
 	assetFlag := fs.String("asset", "", "资产名模板（默认按平台自动推断）")
 	sumsFlag := fs.String("sums", "", "校验和文件名（默认自动查找）")
 	selfUpdateCmd := fs.String("self-update-cmd", "", "manager=self 时的官方自更新命令")
-	checkFlag := fs.Bool("check", false, "只打印将生成的 JSON，不写文件")
+	jsonOut := fs.Bool("json", false, "以 JSON 输出 Unit")
+	checkFlag := fs.Bool("check", false, "只打印将生成的 Unit，不发布")
 	if !parseOrFail(fs, args) {
 		return 2
 	}
@@ -39,19 +40,37 @@ func cmdToolAdopt(args []string) int {
 		return fail(fmt.Errorf("命令名 %q 不能作为工具 id（只允许小写字母、数字、连字符）", cmdName))
 	}
 
-	rootDir := ""
-	if v := strings.TrimSpace(*root); v != "" {
-		rootDir = expandHome(v)
-	} else {
-		r, rerr := resolveRoot("", *cfgPath)
-		if rerr != nil {
-			return fail(rerr)
-		}
-		rootDir = r
+	ctx, err := loadManagedRepository(*collectionRepo, *collectionRef, *cfgPath)
+	if err != nil {
+		return fail(err)
 	}
-	cfg, _, cerr := loadConfig(rootDir, *cfgPath)
-	if cerr != nil {
-		return fail(cerr)
+	autopush := ctx.cfg.toolAutopush()
+	var store *pendingStore
+	if !*checkFlag {
+		if err := ctx.manager.ValidateWritable(ctx.target); err != nil {
+			return fail(err)
+		}
+		store, err = ctx.pendingStore()
+		if err != nil {
+			return fail(err)
+		}
+		reportOtherPending(store, ctx.target)
+		if autopush {
+			issues, ferr := flushPendingForTarget(ctx, store, *jsonOut)
+			if ferr != nil {
+				return fail(ferr)
+			}
+			if issue := issues[cmdName]; issue != nil {
+				return fail(issue)
+			}
+			if rerr := ctx.refresh(); rerr != nil {
+				return fail(rerr)
+			}
+		} else if rec, ok, gerr := store.Get(ctx.target.Repo, ctx.target.Ref, cmdName); gerr != nil {
+			return fail(gerr)
+		} else if ok {
+			return fail(fmt.Errorf("已有待发布版本 %s；当前未允许推送，先发布后再 adopt", rec.Unit.Version))
+		}
 	}
 
 	path, err := exec.LookPath(cmdName)
@@ -119,7 +138,7 @@ func cmdToolAdopt(args []string) int {
 			return fail(fmt.Errorf("manager=self 需要 --self-update-cmd（如 %q）", cmdName+" self update"))
 		}
 	case "release":
-		src, serr := adoptReleaseSource(cfg, cmdName, version, real, *repoFlag, *tagFlag, *assetFlag, *sumsFlag)
+		src, serr := adoptReleaseSource(ctx.cfg, cmdName, version, real, *repoFlag, *tagFlag, *assetFlag, *sumsFlag)
 		if serr != nil {
 			return fail(serr)
 		}
@@ -129,15 +148,52 @@ func cmdToolAdopt(args []string) int {
 	if verr := validateUnit(u); verr != nil {
 		return fail(verr)
 	}
-	if !*checkFlag {
-		if serr := saveUnit(rootDir, u); serr != nil {
-			return fail(serr)
+	if *checkFlag {
+		if *jsonOut {
+			printJSON(u)
+		} else {
+			printJSON(u)
+		}
+		return 0
+	}
+
+	from := ""
+	if body, ok, rerr := ctx.snapshot.ReadFile(toolLockRelPath(cmdName)); rerr != nil {
+		return fail(rerr)
+	} else if ok {
+		if current, perr := parseUnit(body, toolLockRelPath(cmdName)); perr == nil {
+			from = current.Version
 		}
 	}
-	if *jsonOut || *checkFlag {
+	u.UpdatedBy = ctx.cfg.machineName()
+	u.UpdatedAt = nowUTC()
+	rec := pendingPublication{
+		ID:         cmdName,
+		Repository: ctx.target.Repo,
+		Ref:        ctx.target.Ref,
+		BaseCommit: ctx.snapshot.Commit(),
+		Stage:      pendingInstalled,
+		Unit:       u,
+		InstallDir: filepath.Dir(real),
+		Executable: real,
+		From:       from,
+	}
+	if err := store.Save(rec); err != nil {
+		return fail(err)
+	}
+	unpublished := !autopush
+	if autopush {
+		if err := publishPending(ctx, store, rec, *jsonOut); err != nil {
+			return fail(err)
+		}
+	}
+	if *jsonOut {
 		printJSON(u)
 	} else {
 		fmt.Printf("已登记 %s（version %s）\n", filepath.Join(toolsDirName, u.ID+".json"), u.Version)
+		if unpublished {
+			fmt.Printf("%s: 已保存待发布版本 %s，尚未发布到集合仓库\n", u.ID, u.Version)
+		}
 	}
 	return 0
 }

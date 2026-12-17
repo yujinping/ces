@@ -2,6 +2,8 @@
 
 状态：已实现（阶段 0–4）· 2026-12-15 · 基线 `v0.3.0` · 关联 `docs/plan-tools.md` / `docs/spec-stage4.md`
 
+> 更新：仓库定位、配置归属、发布流程和同工具冲突规则已由 `docs/spec-repository.md` 取代，本文其余部分仍描述工具 driver 与 lock 契约。
+
 ## 1. 目标与非目标
 
 **目标**
@@ -107,7 +109,7 @@ driver 注册表按 `manager` 取；`kind` 决定走哪张表。`ApplyOpts` 至�
 ## 4. 命令
 
 ```bash
-ces init [--repo URL]                 # 写 ~/.config/ces/config.toml（remote + 机器名）
+ces init [--repo URL]                 # 写 ~/.config/ces/config.toml（[repository] + 机器名）
 ces tool adopt <cmd> [--repo R] [--manager M] [--check]
 ces tool upgrade [id...] [--version V] [--no-push] [--dry-run]
 ces tool sync [id...] [--dry-run] [--prune]
@@ -122,10 +124,11 @@ ces self update [--check]
 
 ## 5. 语义（必须实现成这样）
 
-**upgrade**：只升不降。`Resolve` 最新 → `Plan`；已是目标版本直接退出 0；成功后写 `tools.lock.d/<id>.json`、
-`git pull --rebase --autostash` → commit（`chore(tools): bump <id> <from> -> <to>`）→ push。
-push 失败**不丢状态**：提交留在本地，写 `.git/ces-pending/<id>.json`，退出码非 0 并提示下次 `sync` 重试。
-`--no-push` 只本地提交不推。
+**upgrade**：只升不降。`Resolve` 最新 → `Plan`；已是目标版本直接退出 0。成功安装并校验后，通过 `[repository]`
+的托管裸仓库更新单个 `tools.lock.d/<id>.json` 并 push（`chore(tools): bump <id> <from> -> <to>`），不需要本地 clone。
+push 失败**不丢状态**：本机安装保持，待发布记录写入本机状态目录（`CES_STATE`，默认 `~/.local/state/ces/pending`），
+退出码非 0 并提示下次可推送命令重试。`--no-push` 只保存本机待发布记录。
+完整流程见 `docs/spec-repository.md` 第 5–6 节。
 
 **sync**：目标是"磁盘 = lock"，**允许降级**（与 upgrade 的分界线）。逐工具 `Probe` → 版本相同跳过；
 不同则 `Apply` 到 `version` 指定值；`Verify` 失败自动回滚并报错。并发沿用 `resolveJobs`（≤9），
@@ -134,21 +137,26 @@ push 失败**不丢状态**：提交留在本地，写 `.git/ces-pending/<id>.js
 
 **status**：表格 期望/实际/manager/动作；有 drift 退出 1，全一致 0；`--json` 供脚本消费。
 
-**rollback**：沿 `git log --format=%H -- tools.lock.d/<id>.json` 取上一版（或 `--to V` 指定的历史版本）→ 写回 → `sync --only tools`；不做复杂历史遍历，也不自动提交。
+**rollback**：从 `[repository]` 的托管仓库历史里读取 `tools.lock.d/<id>.json` 的上一版（或 `--to V` 指定的历史版本），
+安装并校验该版本后，复用与 upgrade 相同的单文件发布流程；不做复杂历史遍历，也不需要本地 clone。
 
 **skills 部分完全不变**：`sync` 的 skills 分支、manifest、prune 语义、`update/add` 都不动；只加 `--only`。
 
 ## 6. 提交、并发与冲突
 
 - 一工具一文件 → 两台机器升不同工具时 rebase 天然无冲突。
-- 同一工具两台机器同时升级 → rebase 冲突时**语义合并**：取版本号较高者，`artifacts` 取并集（同平台以版本高者为准），
-  并在提交信息里注明 `merged-by`。
+- 同一工具两台机器同时升级 → 远端锁文件在基础 commit 后被改过时停止并报告冲突；不自动选“更高版本”，
+  不做语义合并、不覆盖、不 force push。冲突副本保留在缓存 worktree 并给出路径，由人决定保留哪个版本。
 - 锁文件校验：`version` 必须 semver；`sha256` 必须 64 位 hex；`artifacts` 键必须 `os-arch`；不合法 fail-closed。
 - 可选：提交签名（SSH），`status` 展示 `updated_by`，不强制。
 
 ## 7. 配置与环境变量
 
-`tool sync/status/upgrade/adopt/rollback` 读仓库配置 `<repo>/config/skills/config.toml`（`--config` 可覆盖）：
+用户配置 `~/.config/ces/config.toml` 保存本机设置：`[repository]`、`[workspace]`、`[machine]`、`[install]`、`[tools]`；
+仓库里的 `config/skills/config.toml` 只保存集合共享配置（如 `[registry]`）。`tool` 命令的 repository 可用
+`--repository/--ref` 临时覆盖，`--config` 只选择用户配置文件。旧字段与兼容后备规则见 `docs/spec-repository.md` 第 8 节。
+
+以下字段写入用户配置 `~/.config/ces/config.toml`，不再写入仓库：
 
 ```toml
 [machine]
@@ -162,11 +170,11 @@ mirror = ""                 # 可选：https://gh.catmak.name/https://github.com
 self_update = "daily"       # off | daily | always：sync 前自动检查 ces 自身
 ```
 
-用户配置 `~/.config/ces/config.toml` 里被读取的字段：`root`（仓库根，等同 `--root`）；
-`[tools].self_update`（没找到本地仓库时 `sync` 前的自动检查）、`[tools].github_api` / `mirror`（`ces self update` 用）；
-`[machine].name`（工具锁冲突合并的 `merged-by`）。`[tools].dir`、`[tools].autopush` 只从仓库配置读。
+`[workspace].root` 只服务 `add`、`update` 和显式 `sync --root`，不影响 `tool` 命令或默认 `sync`；
+`[tools].self_update` 控制 `sync` 前自动检查，`[tools].github_api` / `mirror` 供 `ces self update` 使用，
+`[machine].name` 写入锁的 `updated_by`。旧配置 `[remote]`、顶层 `root` 和仓库本机字段在一个兼容周期内仍可读取并告警。
 
-环境变量（优先级更高，测试用）：`CES_GH_API`、`CES_GH_MIRROR`、`CES_NO_SELF_UPDATE`、`CES_CACHE`。
+环境变量（优先级更高，测试用）：`CES_GH_API`、`CES_GH_MIRROR`、`CES_NO_SELF_UPDATE`、`CES_CACHE`、`CES_STATE`。
 
 ## 8. 自更新
 
@@ -187,6 +195,6 @@ self_update = "daily"       # off | daily | always：sync 前自动检查 ces �
 2. 把 A 的版本调回旧值并 push → B `sync` **降级**成功且有备份/回滚路径。
 3. 篡改下载内容 → sha256 失败，安装不发生，原二进制不变。
 4. brew/npm 托管的工具 → `status` 标 `blocked/managed`，给出正确命令，`sync` 不动文件。
-5. 两台机器升不同工具 → 两次 push 无冲突；同一工具 → 语义合并可复现。
+5. 两台机器升不同工具 → 两次 push 无冲突；同一工具 → 一个成功、另一个报告冲突且不覆盖。
 6. `--check`/`--dry-run` 全程零写入；离线时 `sync` 用缓存可装已锁定版本。
 7. `go test ./...`、`e2e.sh`、`gofmt`、`go vet` 全绿。

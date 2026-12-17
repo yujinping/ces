@@ -312,25 +312,37 @@ func maybeAutoSelfUpdate(args []string) (string, bool) {
 	return exe, autoSelfUpdate(cfg, exe, time.Now())
 }
 
-// autoUpdateConfig 优先用仓库配置；找不到仓库时退回用户配置。
+// autoUpdateConfig 以用户配置为本机设置来源；仓库旧字段只作兼容后备。
 func autoUpdateConfig(args []string) (config, bool) {
-	if p, ok := flagValue(args, "config"); ok && p != "" {
-		cfg, _, err := loadConfigAt(p)
-		return cfg, err == nil
+	cfgPath, _ := flagValue(args, "config")
+	userCfg, userPath, err := loadUserConfig(cfgPath)
+	if err != nil {
+		return config{}, false
 	}
-	root := ""
-	if v, ok := flagValue(args, "root"); ok {
-		root = v
-	}
-	if rootDir, err := resolveRoot(root, ""); err == nil {
-		if cfg, _, cerr := loadConfig(rootDir, ""); cerr == nil {
-			return cfg, true
+	if root, ok := flagValue(args, "root"); ok {
+		if rootDir, rerr := findRoot(expandHome(root)); rerr == nil {
+			if repoCfg, _, cerr := loadConfig(rootDir, ""); cerr == nil {
+				merged, _ := mergeMachineConfig(userCfg, repoCfg, filepath.Join(rootDir, configRelPath))
+				return merged, true
+			}
 		}
 	}
-	if cfg, _, err := loadUserConfig(""); err == nil {
-		return cfg, true
+	repoOverride, _ := flagValue(args, "repository")
+	if from, ok := flagValue(args, "from"); ok && strings.TrimSpace(from) != "" {
+		repoOverride = from
 	}
-	return config{}, false
+	ref, _ := flagValue(args, "ref")
+	if target, terr := repositoryTargetFor(userCfg, repoOverride, ref, userPath); terr == nil {
+		if manager, merr := newRepositoryManager(); merr == nil {
+			if snap, serr := manager.Snapshot(target); serr == nil {
+				if repoCfg, cerr := snap.LoadConfig(); cerr == nil {
+					merged, _ := mergeMachineConfig(userCfg, repoCfg, target.Repo+"@"+shortSHA(snap.Commit())+":"+configRelPath)
+					return merged, true
+				}
+			}
+		}
+	}
+	return userCfg, true
 }
 
 func cmdSelfUpdate(args []string) int {

@@ -46,6 +46,60 @@ func TestConfigRemoteRefDefault(t *testing.T) {
 	}
 }
 
+func TestConfigRepositoryAndWorkspaceAreSeparate(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	body := `[repository]
+repo = "https://example.com/collection.git"
+ref = "trunk"
+
+[workspace]
+root = "~/work/local-checkout"
+
+[remote]
+repo = "https://example.com/legacy.git"
+ref = "legacy"
+`
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _, err := loadUserConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.repositoryRepo() != "https://example.com/collection.git" || cfg.repositoryRef() != "trunk" {
+		t.Fatalf("repository 未优先于 legacy remote: repo=%q ref=%q", cfg.repositoryRepo(), cfg.repositoryRef())
+	}
+	if cfg.workspaceRoot() != expandHome("~/work/local-checkout") {
+		t.Fatalf("workspace 未独立读取: %q", cfg.workspaceRoot())
+	}
+	if cfg.repositoryRepo() == cfg.workspaceRoot() {
+		t.Fatal("repository 地址和 workspace 路径不能混为同一个值")
+	}
+}
+
+func TestConfigLegacyRepositoryAndWorkspaceRemainReadable(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	body := `root = "~/work/legacy"
+
+[remote]
+repo = "https://example.com/legacy.git"
+ref = "dev"
+`
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _, err := loadUserConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.repositoryRepo() != "https://example.com/legacy.git" || cfg.repositoryRef() != "dev" {
+		t.Fatalf("legacy remote 未回退: repo=%q ref=%q", cfg.repositoryRepo(), cfg.repositoryRef())
+	}
+	if cfg.workspaceRoot() != expandHome("~/work/legacy") {
+		t.Fatalf("legacy root 未回退: %q", cfg.workspaceRoot())
+	}
+}
+
 func TestDefaultUserConfigPath(t *testing.T) {
 	t.Setenv("CES_CONFIG", "~/custom-ces.toml")
 	got := defaultUserConfigPath()
@@ -196,5 +250,63 @@ func TestExampleConfigsLoad(t *testing.T) {
 	}
 	if user.rootDir() == "" {
 		t.Fatal("examples/config.toml 应带 root 样例")
+	}
+}
+
+func TestEffectiveConfigPrefersUserMachineSettings(t *testing.T) {
+	userPath := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(userPath, []byte("[machine]\nname = \"user-box\"\n[tools]\ndir = \"/user/bin\"\nautopush = true\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	repoPath := filepath.Join(root, configRelPath)
+	if err := os.MkdirAll(filepath.Dir(repoPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(repoPath, []byte("[machine]\nname = \"repo-box\"\n[tools]\ndir = \"/repo/bin\"\nautopush = false\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	user, _, err := loadUserConfig(userPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo, _, err := loadConfig(root, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, _ := mergeMachineConfig(user, repo)
+	if cfg.machineName() != "user-box" || cfg.toolsDir() != "/user/bin" || !cfg.toolAutopush() {
+		t.Fatalf("用户配置未优先: machine=%q dir=%q autopush=%v", cfg.machineName(), cfg.toolsDir(), cfg.toolAutopush())
+	}
+}
+
+func TestEffectiveConfigFallsBackToLegacyRepoMachineSettings(t *testing.T) {
+	userPath := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(userPath, []byte("[repository]\nrepo = \"https://example.com/a.git\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	repoPath := filepath.Join(root, configRelPath)
+	if err := os.MkdirAll(filepath.Dir(repoPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	body := "[machine]\nname = \"legacy-box\"\n[tools]\ndir = \"/legacy/bin\"\nautopush = false\n"
+	if err := os.WriteFile(repoPath, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	user, _, err := loadUserConfig(userPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo, _, err := loadConfig(root, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, warnings := mergeMachineConfig(user, repo)
+	if cfg.machineName() != "legacy-box" || cfg.toolsDir() != "/legacy/bin" || cfg.toolAutopush() {
+		t.Fatalf("legacy 后备值未生效: machine=%q dir=%q autopush=%v", cfg.machineName(), cfg.toolsDir(), cfg.toolAutopush())
+	}
+	if len(warnings) == 0 {
+		t.Fatal("使用仓库里的本机字段时应返回迁移告警")
 	}
 }

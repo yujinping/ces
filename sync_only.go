@@ -26,25 +26,105 @@ func cmdSync(args []string) int {
 		return 2
 	}
 	if only == "skills" {
-		return cmdSyncSkills(args)
+		// Continue below so repository mode can share one loaded snapshot.
+	}
+	if root, ok := flagValue(args, "root"); ok {
+		rootDir, err := findRoot(expandHome(strings.TrimSpace(root)))
+		if err != nil {
+			return fail(fmt.Errorf("--root %s: %w", root, err))
+		}
+		return syncWorkspace(rootDir, args, only)
+	}
+	repoOverride, err := syncRepositoryOverride(args)
+	if err != nil {
+		return fail(err)
+	}
+	ref, _ := flagValue(args, "ref")
+	cfgPath, _ := flagValue(args, "config")
+	ctx, err := loadManagedRepository(repoOverride, ref, cfgPath)
+	if err != nil {
+		return fail(err)
+	}
+	if only == "skills" {
+		return syncSkillsWithRepository(ctx, args)
 	}
 	if only == "tools" {
-		return cmdToolSync(args)
+		return toolSyncWithRepository(ctx, args)
 	}
-	// all
-	if !repoHasTools(args) {
-		return cmdSyncSkills(args)
+	hasTools, err := repositoryHasTools(ctx)
+	if err != nil {
+		return fail(err)
 	}
-	if flagBool(args, "json") {
-		fmt.Fprintln(os.Stderr, "错误: --json 与 --only all 不能同时用（输出会混在一起）；请分别用 --only skills / --only tools 取 JSON")
+	if hasTools && flagBool(args, "json") {
+		fmt.Fprintln(os.Stderr, "错误: --json 与同时包含技能和工具的 --only all 不能一起用；请分别用 --only skills / --only tools 取 JSON")
 		return 2
 	}
-	code := cmdSyncSkills(args)
-	tcode := cmdToolSync(args)
+	code := syncSkillsWithRepository(ctx, args)
+	if !hasTools {
+		return code
+	}
+	tcode := toolSyncWithRepository(ctx, args)
 	if tcode != 0 {
 		return tcode
 	}
 	return code
+}
+
+func syncWorkspace(root string, args []string, only string) int {
+	if only == "skills" {
+		return cmdSyncSkills(args)
+	}
+	if only == "tools" {
+		return cmdToolSyncWorkspace(root, args)
+	}
+	hasTools, err := workspaceHasTools(root)
+	if err != nil {
+		return fail(err)
+	}
+	if hasTools && flagBool(args, "json") {
+		fmt.Fprintln(os.Stderr, "错误: --json 与同时包含技能和工具的 --only all 不能一起用；请分别用 --only skills / --only tools 取 JSON")
+		return 2
+	}
+	code := cmdSyncSkills(args)
+	if !hasTools {
+		return code
+	}
+	tcode := cmdToolSyncWorkspace(root, args)
+	if tcode != 0 {
+		return tcode
+	}
+	return code
+}
+
+func syncRepositoryOverride(args []string) (string, error) {
+	repo, _ := flagValue(args, "repository")
+	from, hasFrom := flagValue(args, "from")
+	repo = strings.TrimSpace(repo)
+	from = strings.TrimSpace(from)
+	if hasFrom {
+		if repo != "" && repo != from {
+			return "", fmt.Errorf("--from 与 --repository 不能同时指定不同地址")
+		}
+		repo = from
+		fmt.Fprintln(os.Stderr, "提示: --from 已弃用，请改用 --repository")
+	}
+	return repo, nil
+}
+
+func repositoryHasTools(ctx *managedRepository) (bool, error) {
+	units, err := ctx.snapshot.LoadTools()
+	if err != nil {
+		return false, err
+	}
+	return len(units) > 0, nil
+}
+
+func workspaceHasTools(root string) (bool, error) {
+	units, err := loadToolsDir(root)
+	if err != nil {
+		return false, err
+	}
+	return len(units) > 0, nil
 }
 
 // flagValue 在原始参数里找 --name value / --name=value（不触发 flag 解析，供分发用）。
@@ -86,25 +166,4 @@ func flagBool(args []string, name string) bool {
 		}
 	}
 	return false
-}
-
-// repoHasTools 判断仓库里有没有 tools.lock.d/（有至少一个 .json 才算）。
-func repoHasTools(args []string) bool {
-	root := ""
-	if v, ok := flagValue(args, "root"); ok {
-		root = v
-	}
-	cfgPath := ""
-	if v, ok := flagValue(args, "config"); ok {
-		cfgPath = v
-	}
-	rootDir, err := resolveRoot(root, cfgPath)
-	if err != nil {
-		return false
-	}
-	units, uerr := loadToolsDir(rootDir)
-	if uerr != nil {
-		return false
-	}
-	return len(units) > 0
 }

@@ -19,7 +19,9 @@ func cmdAdd(args []string) int {
 	fs := flag.NewFlagSet("add", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	root, _ := commonFlags(fs)
-	repo := fs.String("repo", "", "上游仓库 URL（省略时从集合站索引解析）")
+	cfgPath := fs.String("config", "", "用户配置文件（默认 ~/.config/ces/config.toml）")
+	source := fs.String("source", "", "上游仓库 URL（省略时从集合站索引解析）")
+	legacyRepo := fs.String("repo", "", "上游仓库 URL（弃用，请改用 --source）")
 	ref := fs.String("ref", "", "上游 ref（默认用索引值，否则 main）")
 	subPath := fs.String("path", "", "上游仓库内技能目录（默认用索引值，否则 skills/<技能>）")
 	commitFlag := fs.String("commit", "", "pin 到指定 commit / tag（默认取 ref 的当前提交）")
@@ -31,7 +33,7 @@ func cmdAdd(args []string) int {
 		return 2
 	}
 	if fs.NArg() != 1 {
-		fmt.Fprintln(os.Stderr, "用法: ces add <技能> [--repo URL] [--registry URL] [--ref REF] [--path DIR] [--commit SHA] [--vendor] [--existing] [--force]")
+		fmt.Fprintln(os.Stderr, "用法: ces add <技能> [--source URL] [--registry URL] [--ref REF] [--path DIR] [--commit SHA] [--vendor] [--existing] [--force]")
 		return 2
 	}
 	name := fs.Arg(0)
@@ -39,8 +41,16 @@ func cmdAdd(args []string) int {
 		fmt.Fprintf(os.Stderr, "技能名 %q 不合法（只允许小写字母、数字、连字符）\n", name)
 		return 2
 	}
+	sourceVal := strings.TrimSpace(*source)
+	if legacy := strings.TrimSpace(*legacyRepo); legacy != "" {
+		if sourceVal != "" && sourceVal != legacy {
+			return fail(fmt.Errorf("--repo 与 --source 不能同时指定不同地址"))
+		}
+		sourceVal = legacy
+		fmt.Fprintln(os.Stderr, "提示: --repo 已弃用，请改用 --source")
+	}
 
-	a, err := newApp(*root)
+	a, err := newApp(*root, *cfgPath)
 	if err != nil {
 		return fail(err)
 	}
@@ -63,7 +73,7 @@ func cmdAdd(args []string) int {
 		}
 	}
 
-	if *repo == "" {
+	if sourceVal == "" {
 		cfg, _, cerr := loadConfig(a.root, "")
 		if cerr != nil {
 			return fail(cerr)
@@ -80,7 +90,7 @@ func cmdAdd(args []string) int {
 		if !ok {
 			return fail(fmt.Errorf("技能集合站索引里没有 %q", name))
 		}
-		*repo = skill.Repo
+		sourceVal = skill.Repo
 		if *ref == "" {
 			*ref = skill.Ref
 		}
@@ -88,11 +98,11 @@ func cmdAdd(args []string) int {
 			*subPath = skill.Path
 		}
 	}
-	if *repo == "" {
-		fmt.Fprintln(os.Stderr, "缺少 --repo，或配置 [registry].index 并提供 --registry URL")
+	if sourceVal == "" {
+		fmt.Fprintln(os.Stderr, "缺少 --source，或配置 [registry].index 并提供 --registry URL")
 		return 2
 	}
-	*repo = expandHome(*repo)
+	sourceVal = expandHome(sourceVal)
 	if *ref == "" {
 		*ref = "main"
 	}
@@ -107,19 +117,19 @@ func cmdAdd(args []string) int {
 		return 2
 	}
 
-	sha, _, err := a.git.lsRemote(*repo, *ref)
+	sha, _, err := a.git.lsRemote(sourceVal, *ref)
 	if err != nil {
 		return fail(err)
 	}
 	if *commitFlag != "" && *commitFlag != sha {
-		pinned, _, perr := a.git.lsRemote(*repo, *commitFlag)
+		pinned, _, perr := a.git.lsRemote(sourceVal, *commitFlag)
 		if perr != nil {
 			return fail(perr)
 		}
 		sha = pinned
 	}
 	tag := ""
-	if tags, terr := a.git.tags(*repo); terr == nil {
+	if tags, terr := a.git.tags(sourceVal); terr == nil {
 		tag = pickTag(tags[sha])
 	}
 
@@ -127,11 +137,11 @@ func cmdAdd(args []string) int {
 	if err != nil {
 		return fail(err)
 	}
-	if err := a.git.archive(*repo, sha, p, tmp); err != nil {
+	if err := a.git.archive(sourceVal, sha, p, tmp); err != nil {
 		return fail(err)
 	}
 	if err := validateSkillDir(tmp, name); err != nil {
-		fmt.Fprintf(os.Stderr, "%s@%s 的 %s: %v\n", *repo, *ref, p, err)
+		fmt.Fprintf(os.Stderr, "%s@%s 的 %s: %v\n", sourceVal, *ref, p, err)
 		return 1
 	}
 	srcState, err := hashTree(tmp)
@@ -147,14 +157,14 @@ func cmdAdd(args []string) int {
 	dest := a.dest(name)
 	if remote {
 		e.Source = "registry"
-		e.Repo = *repo
+		e.Repo = sourceVal
 		e.Ref = *ref
 		e.Commit = sha
 		e.Tag = tag
 		e.SyncedAt = nowUTC()
 	} else {
 		e.Source = ""
-		e.Repo = *repo
+		e.Repo = sourceVal
 		e.Ref = *ref
 		e.Commit = sha
 		e.Tag = tag

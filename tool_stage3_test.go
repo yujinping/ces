@@ -63,8 +63,13 @@ func setupNpmEnv(t *testing.T) (root, logPath, statePath string) {
 
 func TestToolStatusNpmReportsUpgrade(t *testing.T) {
 	root, _, _ := setupNpmEnv(t)
+	mustGit(t, root, "init", "-b", "main")
+	t.Setenv("CES_CACHE", t.TempDir())
+	t.Setenv("CES_STATE", t.TempDir())
+	origin := makeOriginFromWorkspace(t, root)
+	cfgPath := writeRepositoryUserConfig(t, origin, "main", t.TempDir(), "http://127.0.0.1:1")
 	out := captureStdout(t, func() {
-		if code := cmdToolStatus([]string{"--root", root, "--json"}); code != 1 {
+		if code := cmdToolStatus([]string{"--config", cfgPath, "--json"}); code != 1 {
 			t.Fatalf("npm 落后时 status 应退出 1，实际 %d", code)
 		}
 	})
@@ -89,15 +94,20 @@ func TestToolStatusNpmReportsUpgrade(t *testing.T) {
 
 func TestToolSyncNpmInvokesNpmAndDoesNotResolve(t *testing.T) {
 	root, logPath, _ := setupNpmEnv(t)
+	mustGit(t, root, "init", "-b", "main")
+	t.Setenv("CES_CACHE", t.TempDir())
+	t.Setenv("CES_STATE", t.TempDir())
+	origin := makeOriginFromWorkspace(t, root)
+	cfgPath := writeRepositoryUserConfig(t, origin, "main", t.TempDir(), "http://127.0.0.1:1")
 	dir := t.TempDir()
-	if code := cmdToolSync([]string{"--root", root, "--dir", dir}); code != 0 {
+	if code := cmdSync([]string{"--root", root, "--only", "tools", "--dir", dir}); code != 0 {
 		t.Fatalf("npm sync 退出码 %d", code)
 	}
 	logged, _ := os.ReadFile(logPath)
 	if !strings.Contains(string(logged), "i -g @scope/lint@2.0.0") {
 		t.Fatalf("sync 应调用 npm i -g，日志: %q", logged)
 	}
-	if code := cmdToolStatus([]string{"--root", root, "--json"}); code != 0 {
+	if code := cmdToolStatus([]string{"--config", cfgPath, "--json"}); code != 0 {
 		t.Fatalf("同步后 status 应为 0，实际 %d", code)
 	}
 }
@@ -116,8 +126,13 @@ func TestToolStatusAndSyncBrewBlocked(t *testing.T) {
 	if err := saveUnit(root, u); err != nil {
 		t.Fatal(err)
 	}
+	mustGit(t, root, "init", "-b", "main")
+	t.Setenv("CES_CACHE", t.TempDir())
+	t.Setenv("CES_STATE", t.TempDir())
+	origin := makeOriginFromWorkspace(t, root)
+	cfgPath := writeRepositoryUserConfig(t, origin, "main", t.TempDir(), "http://127.0.0.1:1")
 	out := captureStdout(t, func() {
-		if code := cmdToolStatus([]string{"--root", root, "--json"}); code != 1 {
+		if code := cmdToolStatus([]string{"--config", cfgPath, "--json"}); code != 1 {
 			t.Fatalf("brew 版本落后 status 应退出 1，实际 %d", code)
 		}
 	})
@@ -130,7 +145,7 @@ func TestToolStatusAndSyncBrewBlocked(t *testing.T) {
 	if len(resp.Tools) != 1 || resp.Tools[0].Action != "blocked" || !strings.Contains(resp.Tools[0].Detail, "brew upgrade jq") {
 		t.Fatalf("brew 应 blocked 并给出 brew upgrade: %+v", resp.Tools)
 	}
-	if code := cmdToolSync([]string{"--root", root, "--dir", t.TempDir()}); code != 0 {
+	if code := cmdSync([]string{"--root", root, "--only", "tools", "--dir", t.TempDir()}); code != 0 {
 		t.Fatalf("brew blocked 不是错误，sync 应退出 0，实际 %d", code)
 	}
 }

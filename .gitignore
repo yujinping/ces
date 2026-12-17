@@ -5,3 +5,5 @@
 /.gotmp/
 *.test
 .DS_Store
+/.superpowers/
+/ces

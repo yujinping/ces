@@ -20,6 +20,7 @@ func cmdUpdate(args []string) int {
 	fs := flag.NewFlagSet("update", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	root, jsonOut := commonFlags(fs)
+	cfgPath := fs.String("config", "", "用户配置文件（默认 ~/.config/ces/config.toml）")
 	merge := fs.Bool("merge", false, "vendor 本地有改动时做三方合并")
 	dry := fs.Bool("dry-run", false, "只显示计划，不改文件")
 	to := fs.String("to", "", "本次更新到指定 ref / tag / commit")
@@ -31,7 +32,7 @@ func cmdUpdate(args []string) int {
 		return 2
 	}
 
-	a, err := newApp(*root)
+	a, err := newApp(*root, *cfgPath)
 	if err != nil {
 		return fail(err)
 	}

@@ -66,36 +66,35 @@ func TestToolUpgradePushAndPending(t *testing.T) {
 		"v1.0.0": mk("1.0.0"), "v2.0.0": mk("2.0.0"), "v3.0.0": mk("3.0.0"), "v4.0.0": mk("4.0.0"), "v5.0.0": mk("5.0.0"),
 	})
 	t.Setenv("CES_CACHE", t.TempDir())
-	origin, a, b := setupTwoClones(t, fg.srv.URL)
+	t.Setenv("CES_STATE", t.TempDir())
+	origin, seed, _ := setupTwoClones(t, fg.srv.URL)
 	binA, binB := t.TempDir(), t.TempDir()
+	cfgPath := writeRepositoryUserConfig(t, origin, "main", binA, fg.srv.URL)
 
-	// A：upgrade 到指定版本 3.0.0 → 写锁 → commit → push
-	if code := cmdToolUpgrade([]string{"--root", a, "--dir", binA, "--version", "3.0.0"}); code != 0 {
-		t.Fatalf("A upgrade 退出码 %d", code)
+	if code := cmdToolUpgrade([]string{"--config", cfgPath, "--dir", binA, "--version", "3.0.0"}); code != 0 {
+		t.Fatalf("upgrade 退出码 %d", code)
 	}
-	units, err := loadToolsDir(a)
-	if err != nil || len(units) != 1 || units[0].Version != "3.0.0" {
-		t.Fatalf("A 的锁应升到 3.0.0: %+v %v", units, err)
+	u := remoteToolUnit(t, origin, "demo")
+	if u.Version != "3.0.0" || u.UpdatedBy == "" || u.UpdatedAt == "" {
+		t.Fatalf("远端锁未升级或缺少更新信息: %+v", u)
 	}
 	if !strings.Contains(mustGit(t, origin, "log", "--oneline", "-1"), "bump demo") {
 		t.Fatalf("origin 应收到 bump 提交: %s", mustGit(t, origin, "log", "--oneline", "-3"))
 	}
-	if units[0].UpdatedBy == "" || units[0].UpdatedAt == "" {
-		t.Fatalf("应写 updated_by/updated_at: %+v", units[0])
+	seedUnits, _ := loadToolsDir(seed)
+	if len(seedUnits) != 1 || seedUnits[0].Version != "1.0.0" {
+		t.Fatalf("发布不应改写本地 seed workspace: %+v", seedUnits)
 	}
 
-	// B：git pull 后 sync，版本与 A 一致
-	mustGit(t, b, "pull", "-q", "--rebase")
-	if code := cmdToolSync([]string{"--root", b, "--dir", binB}); code != 0 {
-		t.Fatalf("B sync 退出码 %d", code)
+	if code := cmdToolSync([]string{"--config", cfgPath, "--dir", binB}); code != 0 {
+		t.Fatalf("另一台机器 sync 退出码 %d", code)
 	}
 	gotB, _ := os.ReadFile(filepath.Join(binB, "demo"))
 	if !strings.Contains(string(gotB), "3.0.0") {
-		t.Fatalf("B 应装到 3.0.0: %q", gotB)
+		t.Fatalf("另一台机器应装到 3.0.0: %q", gotB)
 	}
 
-	// 只升不降：指定更低版本 → skip（退出码 0，版本不动）
-	if code := cmdToolUpgrade([]string{"--root", a, "--dir", binA, "--version", "2.0.0"}); code != 0 {
+	if code := cmdToolUpgrade([]string{"--config", cfgPath, "--dir", binA, "--version", "2.0.0"}); code != 0 {
 		t.Fatalf("指定低版本应 skip 而不是报错，退出码 %d", code)
 	}
 	gotA, _ := os.ReadFile(filepath.Join(binA, "demo"))
@@ -103,60 +102,40 @@ func TestToolUpgradePushAndPending(t *testing.T) {
 		t.Fatalf("upgrade 不应降级: %q", gotA)
 	}
 
-	// push 失败：给 origin 装一个拒绝 push 的 hook → 本地提交保留 + pending 生成
 	hook := filepath.Join(origin, "hooks", "pre-receive")
 	if err := os.WriteFile(hook, []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if code := cmdToolUpgrade([]string{"--root", a, "--dir", binA}); code == 0 {
+	if code := cmdToolUpgrade([]string{"--config", cfgPath, "--dir", binA}); code == 0 {
 		t.Fatal("push 失败时 upgrade 应返回非 0")
 	}
-	if _, statErr := os.Stat(filepath.Join(a, ".git", "ces-pending", "demo.json")); statErr != nil {
-		t.Fatalf("push 失败后应写 pending: %v", statErr)
+	if u := remoteToolUnit(t, origin, "demo"); u.Version != "3.0.0" {
+		t.Fatalf("失败 push 不应改远端锁: %+v", u)
 	}
-	units, _ = loadToolsDir(a)
-	if units[0].Version != "5.0.0" {
-		t.Fatalf("锁应已本地升到 5.0.0: %+v", units)
+	gotA, _ = os.ReadFile(filepath.Join(binA, "demo"))
+	if !strings.Contains(string(gotA), "5.0.0") {
+		t.Fatalf("push 失败时本机版本应保持 5.0.0: %q", gotA)
 	}
-	// 去掉 hook 恢复远端后，sync 开头会 flush pending 把提交推上去
+	store, err := newPendingStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	records, err := store.List()
+	if err != nil || len(records) != 1 || records[0].Unit.Version != "5.0.0" || records[0].Stage != pendingInstalled {
+		t.Fatalf("push 失败应留下可重试记录: %+v %v", records, err)
+	}
 	if err := os.Remove(hook); err != nil {
 		t.Fatal(err)
 	}
-	if code := cmdToolSync([]string{"--root", a, "--dir", binA}); code != 0 {
+	if code := cmdToolSync([]string{"--config", cfgPath, "--dir", binA}); code != 0 {
 		t.Fatalf("恢复远端后 sync 退出码 %d", code)
 	}
-	if _, statErr := os.Stat(filepath.Join(a, ".git", "ces-pending", "demo.json")); !os.IsNotExist(statErr) {
-		t.Fatalf("flush 成功后 pending 应被删除: %v", statErr)
+	if u := remoteToolUnit(t, origin, "demo"); u.Version != "5.0.0" {
+		t.Fatalf("sync 应发布待恢复版本: %+v", u)
 	}
-	if !strings.Contains(mustGit(t, origin, "log", "--oneline", "-1"), "5.0.0") {
-		t.Fatalf("origin 应收到 5.0.0 的提交: %s", mustGit(t, origin, "log", "--oneline", "-2"))
-	}
-}
-
-func TestMergeUnitsSemantically(t *testing.T) {
-	sha := strings.Repeat("b", 64)
-	a := demoUnit("3.0.0")
-	a.Artifacts = map[string]Artifact{
-		"linux-amd64":  {Name: "demo-3.0.0-linux-amd64", SHA256: sha},
-		"darwin-amd64": {Name: "demo-3.0.0-darwin-amd64", SHA256: sha},
-	}
-	b := demoUnit("4.0.0")
-	b.Artifacts = map[string]Artifact{
-		"darwin-amd64": {Name: "demo-4.0.0-darwin-amd64", SHA256: sha},
-		"linux-arm64":  {Name: "demo-4.0.0-linux-arm64", SHA256: sha},
-	}
-	m := mergeUnitsSemantically(a, b)
-	if m.Version != "4.0.0" {
-		t.Fatalf("版本高者胜，实际 %q", m.Version)
-	}
-	if len(m.Artifacts) != 3 {
-		t.Fatalf("artifacts 应取并集（3 个），实际 %+v", m.Artifacts)
-	}
-	if m.Artifacts["darwin-amd64"].Name != "demo-4.0.0-darwin-amd64" {
-		t.Fatalf("同平台应以版本高者为准: %+v", m.Artifacts["darwin-amd64"])
-	}
-	if m.Artifacts["linux-amd64"].Name != "demo-3.0.0-linux-amd64" {
-		t.Fatalf("并集应保留低版本独有平台: %+v", m.Artifacts)
+	records, _ = store.List()
+	if len(records) != 0 {
+		t.Fatalf("发布成功后 pending 应被删除: %+v", records)
 	}
 }
 
@@ -223,9 +202,12 @@ func TestToolUpgradeConcurrentAndPrompt(t *testing.T) {
 	mustGit(t, root, "add", "-A")
 	mustGit(t, root, "commit", "-q", "-m", "init")
 	t.Setenv("CES_CACHE", t.TempDir())
+	t.Setenv("CES_STATE", t.TempDir())
+	origin := makeOriginFromWorkspace(t, root)
+	cfgPath := writeRepositoryOnlyConfig(t, origin, "main", filepath.Join(t.TempDir(), "stale"), binDir)
 
 	errOut := captureStderr(t, func() {
-		if code := cmdToolUpgrade([]string{"--root", root, "--dir", binDir, "--no-push", "--jobs", "2"}); code != 0 {
+		if code := cmdToolUpgrade([]string{"--config", cfgPath, "--dir", binDir, "--no-push", "--jobs", "2"}); code != 0 {
 			t.Errorf("upgrade 退出码 %d", code)
 		}
 	})
@@ -237,17 +219,23 @@ func TestToolUpgradeConcurrentAndPrompt(t *testing.T) {
 	if got := maxInFlight.Load(); got < 2 {
 		t.Fatalf("两个工具应并发查版本，同时在途请求数 = %d", got)
 	}
-	units, err := loadToolsDir(root)
+	store, err := newPendingStore()
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, u := range units {
-		if u.Version != "2.0.0" {
-			t.Fatalf("%s 应升到 2.0.0: %+v", u.ID, u)
+	records, err := store.List()
+	if err != nil || len(records) != 2 {
+		t.Fatalf("--no-push 应保存两个待发布记录: %+v %v", records, err)
+	}
+	for _, rec := range records {
+		if rec.Unit.Version != "2.0.0" {
+			t.Fatalf("%s 应升到 2.0.0: %+v", rec.ID, rec.Unit)
 		}
 	}
-	if got := mustGit(t, root, "log", "--oneline"); strings.Count(got, "bump demo") != 2 {
-		t.Fatalf("每个工具应各有一个 bump 提交: %s", got)
+	for _, id := range []string{"demo1", "demo2"} {
+		if u := remoteToolUnit(t, origin, id); u.Version != "1.0.0" {
+			t.Fatalf("--no-push 不应发布 %s: %+v", id, u)
+		}
 	}
 }
 
@@ -290,11 +278,11 @@ func TestUpgradeOneResolveProbeConcurrent(t *testing.T) {
 	})
 	defer delete(drivers["tool"], manager)
 	u := Unit{Kind: "tool", ID: "x", Manager: manager, Version: "1.0.0", Install: InstallSpec{Cmd: "x"}}
-	item, err := upgradeOne(t.TempDir(), defaultConfig(), "", u, "", false, false)
+	resolved, probe, err := resolveAndProbeTool(drivers["tool"][manager], u, u, "")
 	if err != nil {
-		t.Fatalf("upgradeOne: %v", err)
+		t.Fatalf("resolveAndProbeTool: %v", err)
 	}
-	if item.Action != ActionSkip {
-		t.Fatalf("应 skip: %+v", item)
+	if resolved.Version != "2.0.0" || probe.Version != "2.0.0" {
+		t.Fatalf("并发结果不对: resolved=%+v probe=%+v", resolved, probe)
 	}
 }

@@ -323,8 +323,12 @@ func TestToolSyncEndToEnd(t *testing.T) {
 	if err := saveUnit(root, u); err != nil {
 		t.Fatal(err)
 	}
+	mustGit(t, root, "init", "-b", "main")
+	t.Setenv("CES_STATE", t.TempDir())
+	origin := makeOriginFromWorkspace(t, root)
 	installDir := t.TempDir()
-	if code := cmdToolSync([]string{"--root", root, "--dir", installDir}); code != 0 {
+	cfgPath := writeRepositoryUserConfig(t, origin, "main", installDir, fg.srv.URL)
+	if code := cmdToolSync([]string{"--config", cfgPath, "--dir", installDir}); code != 0 {
 		t.Fatalf("tool sync 退出码 %d", code)
 	}
 	got, err := os.ReadFile(filepath.Join(installDir, "demo"))
@@ -340,7 +344,8 @@ func TestToolSyncEndToEnd(t *testing.T) {
 	if err := saveUnit(root, u); err != nil {
 		t.Fatal(err)
 	}
-	if code := cmdToolSync([]string{"--root", root, "--dir", installDir}); code != 0 {
+	commitAndPushWorkspace(t, root, "bump to 2")
+	if code := cmdToolSync([]string{"--config", cfgPath, "--dir", installDir}); code != 0 {
 		t.Fatalf("升级 sync 退出码 %d", code)
 	}
 	got, _ = os.ReadFile(filepath.Join(installDir, "demo"))
@@ -353,7 +358,8 @@ func TestToolSyncEndToEnd(t *testing.T) {
 	if err := saveUnit(root, u); err != nil {
 		t.Fatal(err)
 	}
-	if code := cmdToolSync([]string{"--root", root, "--dir", installDir}); code != 0 {
+	commitAndPushWorkspace(t, root, "rollback to 1")
+	if code := cmdToolSync([]string{"--config", cfgPath, "--dir", installDir}); code != 0 {
 		t.Fatalf("降级 sync 退出码 %d", code)
 	}
 	got, _ = os.ReadFile(filepath.Join(installDir, "demo"))
@@ -366,7 +372,7 @@ func TestToolSyncEndToEnd(t *testing.T) {
 	}
 
 	// status：一致退出 0
-	if code := cmdToolStatus([]string{"--root", root, "--dir", installDir}); code != 0 {
+	if code := cmdToolStatus([]string{"--config", cfgPath, "--dir", installDir}); code != 0 {
 		t.Fatalf("status 一致时应退出 0，实际 %d", code)
 	}
 	// status：锁改到 2.0.0 → drift 退出 1
@@ -374,7 +380,8 @@ func TestToolSyncEndToEnd(t *testing.T) {
 	if err := saveUnit(root, u); err != nil {
 		t.Fatal(err)
 	}
-	if code := cmdToolStatus([]string{"--root", root, "--dir", installDir}); code != 1 {
+	commitAndPushWorkspace(t, root, "remote moves to 2")
+	if code := cmdToolStatus([]string{"--config", cfgPath, "--dir", installDir}); code != 1 {
 		t.Fatalf("status drift 应退出 1，实际 %d", code)
 	}
 }

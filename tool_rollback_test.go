@@ -48,9 +48,13 @@ func TestToolRollbackRevertsLockAndSyncs(t *testing.T) {
 	fg := newFakeGitHub(t, demoReleaseFixture("1.0.0", "2.0.0"))
 	root := setupRollbackRepo(t, fg.srv.URL, "1.0.0", "2.0.0")
 	binDir := t.TempDir()
+	t.Setenv("CES_CACHE", t.TempDir())
+	t.Setenv("CES_STATE", t.TempDir())
+	origin := makeOriginFromWorkspace(t, root)
+	cfgPath := writeRepositoryUserConfig(t, origin, "main", binDir, fg.srv.URL)
 	var code int
 	out := captureStdout(t, func() {
-		code = cmdToolRollback([]string{"--root", root, "--dir", binDir, "demo"})
+		code = cmdToolRollback([]string{"--config", cfgPath, "--dir", binDir, "demo"})
 	})
 	if code != 0 {
 		t.Fatalf("rollback 退出码 %d", code)
@@ -58,9 +62,9 @@ func TestToolRollbackRevertsLockAndSyncs(t *testing.T) {
 	if !strings.Contains(out, "已回滚 demo: 2.0.0 -> 1.0.0") {
 		t.Fatalf("输出缺少回滚提示: %q", out)
 	}
-	units, err := loadToolsDir(root)
-	if err != nil || len(units) != 1 || units[0].Version != "1.0.0" {
-		t.Fatalf("锁应回到 1.0.0: %+v %v", units, err)
+	u := remoteToolUnit(t, origin, "demo")
+	if u.Version != "1.0.0" {
+		t.Fatalf("锁应回到 1.0.0: %+v", u)
 	}
 	got, err := os.ReadFile(filepath.Join(binDir, "demo"))
 	if err != nil {
@@ -75,14 +79,18 @@ func TestToolRollbackToVersion(t *testing.T) {
 	fg := newFakeGitHub(t, demoReleaseFixture("1.0.0", "2.0.0", "3.0.0"))
 	root := setupRollbackRepo(t, fg.srv.URL, "1.0.0", "2.0.0", "3.0.0")
 	binDir := t.TempDir()
+	t.Setenv("CES_CACHE", t.TempDir())
+	t.Setenv("CES_STATE", t.TempDir())
+	origin := makeOriginFromWorkspace(t, root)
+	cfgPath := writeRepositoryUserConfig(t, origin, "main", binDir, fg.srv.URL)
 	captureStdout(t, func() {
-		if code := cmdToolRollback([]string{"--root", root, "--dir", binDir, "--to", "1.0.0", "demo"}); code != 0 {
+		if code := cmdToolRollback([]string{"--config", cfgPath, "--dir", binDir, "--to", "1.0.0", "demo"}); code != 0 {
 			t.Fatalf("rollback --to 退出码 %d", code)
 		}
 	})
-	units, _ := loadToolsDir(root)
-	if len(units) != 1 || units[0].Version != "1.0.0" {
-		t.Fatalf("应回到指定版本 1.0.0: %+v", units)
+	u := remoteToolUnit(t, origin, "demo")
+	if u.Version != "1.0.0" {
+		t.Fatalf("应回到指定版本 1.0.0: %+v", u)
 	}
 	got, _ := os.ReadFile(filepath.Join(binDir, "demo"))
 	if !strings.Contains(string(got), "1.0.0") {
@@ -93,12 +101,15 @@ func TestToolRollbackToVersion(t *testing.T) {
 func TestToolRollbackNoHistory(t *testing.T) {
 	fg := newFakeGitHub(t, demoReleaseFixture("1.0.0"))
 	root := setupRollbackRepo(t, fg.srv.URL, "1.0.0")
-	if code := cmdToolRollback([]string{"--root", root, "--dir", t.TempDir(), "demo"}); code == 0 {
-		t.Fatal("只有一次提交时 rollback 应失败")
+	t.Setenv("CES_CACHE", t.TempDir())
+	t.Setenv("CES_STATE", t.TempDir())
+	origin := makeOriginFromWorkspace(t, root)
+	cfgPath := writeRepositoryUserConfig(t, origin, "main", t.TempDir(), fg.srv.URL)
+	if code := cmdToolRollback([]string{"--config", cfgPath, "--dir", t.TempDir(), "demo"}); code == 0 {
+		t.Fatal("没有更早的不同版本时 rollback 应失败")
 	}
-	units, _ := loadToolsDir(root)
-	if len(units) != 1 || units[0].Version != "1.0.0" {
-		t.Fatalf("失败时不应改锁: %+v", units)
+	if u := remoteToolUnit(t, origin, "demo"); u.Version != "1.0.0" {
+		t.Fatalf("失败时不应改远端锁: %+v", u)
 	}
 }
 
@@ -106,9 +117,13 @@ func TestToolRollbackDryRunNoWrite(t *testing.T) {
 	fg := newFakeGitHub(t, demoReleaseFixture("1.0.0", "2.0.0"))
 	root := setupRollbackRepo(t, fg.srv.URL, "1.0.0", "2.0.0")
 	binDir := t.TempDir()
+	t.Setenv("CES_CACHE", t.TempDir())
+	t.Setenv("CES_STATE", t.TempDir())
+	origin := makeOriginFromWorkspace(t, root)
+	cfgPath := writeRepositoryUserConfig(t, origin, "main", binDir, fg.srv.URL)
 	var code int
 	out := captureStdout(t, func() {
-		code = cmdToolRollback([]string{"--root", root, "--dir", binDir, "--dry-run", "demo"})
+		code = cmdToolRollback([]string{"--config", cfgPath, "--dir", binDir, "--dry-run", "demo"})
 	})
 	if code != 0 {
 		t.Fatalf("dry-run 退出码 %d", code)
@@ -116,9 +131,8 @@ func TestToolRollbackDryRunNoWrite(t *testing.T) {
 	if !strings.Contains(out, "将回滚 demo: 2.0.0 -> 1.0.0") {
 		t.Fatalf("dry-run 输出不对: %q", out)
 	}
-	units, _ := loadToolsDir(root)
-	if len(units) != 1 || units[0].Version != "2.0.0" {
-		t.Fatalf("dry-run 不应改锁: %+v", units)
+	if u := remoteToolUnit(t, origin, "demo"); u.Version != "2.0.0" {
+		t.Fatalf("dry-run 不应改远端锁: %+v", u)
 	}
 	if _, err := os.Stat(filepath.Join(binDir, "demo")); !os.IsNotExist(err) {
 		t.Fatalf("dry-run 不应安装二进制: %v", err)

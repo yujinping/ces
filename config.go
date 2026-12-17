@@ -15,13 +15,25 @@ const configRelPath = "config/skills/config.toml"
 
 // config 是仓库配置或用户配置的公共结构。
 type config struct {
-	// Root 是仓库根目录（等同 --root），通常只写在用户配置 ~/.config/ces/config.toml。
-	Root     string         `toml:"root"`
-	Machine  machineConfig  `toml:"machine"`
-	Install  installConfig  `toml:"install"`
-	Registry registryConfig `toml:"registry"`
-	Remote   remoteConfig   `toml:"remote"`
-	Tools    toolsConfig    `toml:"tools"`
+	// Root 是 workspace.root 的历史名字，只供本地编辑命令使用。
+	Root       string           `toml:"root"`
+	Workspace  workspaceConfig  `toml:"workspace"`
+	Repository repositoryConfig `toml:"repository"`
+	Machine    machineConfig    `toml:"machine"`
+	Install    installConfig    `toml:"install"`
+	Registry   registryConfig   `toml:"registry"`
+	Remote     remoteConfig     `toml:"remote"`
+	Tools      toolsConfig      `toml:"tools"`
+	defined    map[string]bool
+}
+
+type workspaceConfig struct {
+	Root string `toml:"root"`
+}
+
+type repositoryConfig struct {
+	Repo string `toml:"repo"`
+	Ref  string `toml:"ref"`
 }
 
 // machineConfig 是机器标识：tools 的 machines 过滤与 updated_by 用。
@@ -76,7 +88,20 @@ func loadUserConfig(path string) (config, string, error) {
 	if path == "" {
 		path = defaultUserConfigPath()
 	}
-	return loadConfigAt(path)
+	cfg, used, err := loadConfigAt(path)
+	if err != nil {
+		return cfg, used, err
+	}
+	if cfg.isDefined("remote.repo") {
+		fmt.Fprintf(os.Stderr, "提示: %s 中的 [remote].repo 已弃用，请迁移到 [repository].repo\n", used)
+	}
+	if cfg.isDefined("remote.ref") {
+		fmt.Fprintf(os.Stderr, "提示: %s 中的 [remote].ref 已弃用，请迁移到 [repository].ref\n", used)
+	}
+	if cfg.isDefined("root") {
+		fmt.Fprintf(os.Stderr, "提示: %s 中的顶层 root 已弃用，请迁移到 [workspace].root\n", used)
+	}
+	return cfg, used, nil
 }
 
 func defaultUserConfigPath() string {
@@ -88,26 +113,93 @@ func defaultUserConfigPath() string {
 
 func loadConfigAt(path string) (config, string, error) {
 	path = expandHome(path)
-	cfg := defaultConfig()
 	b, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
+			cfg := defaultConfig()
+			cfg.normalize()
 			return cfg, path, nil
 		}
-		return cfg, path, fmt.Errorf("读取配置 %s 失败: %w", path, err)
+		return config{}, path, fmt.Errorf("读取配置 %s 失败: %w", path, err)
 	}
-	if _, err := toml.Decode(string(b), &cfg); err != nil {
-		return cfg, path, fmt.Errorf("解析配置 %s 失败: %w", path, err)
+	cfg, err := decodeConfig(b, path)
+	return cfg, path, err
+}
+
+func decodeConfig(b []byte, path string) (config, error) {
+	cfg := defaultConfig()
+	md, err := toml.Decode(string(b), &cfg)
+	if err != nil {
+		return cfg, fmt.Errorf("解析配置 %s 失败: %w", path, err)
+	}
+	cfg.defined = map[string]bool{}
+	for _, keys := range [][]string{
+		{"root"}, {"workspace", "root"}, {"repository", "repo"}, {"repository", "ref"},
+		{"remote", "repo"}, {"remote", "ref"}, {"machine", "name"},
+		{"install", "dir"}, {"tools", "dir"}, {"tools", "autopush"},
+		{"tools", "github_api"}, {"tools", "mirror"}, {"tools", "self_update"},
+	} {
+		if md.IsDefined(keys...) {
+			cfg.defined[strings.Join(keys, ".")] = true
+		}
 	}
 	cfg.normalize()
 	if err := cfg.validate(); err != nil {
-		return cfg, path, fmt.Errorf("%s: %w", path, err)
+		return cfg, fmt.Errorf("%s: %w", path, err)
 	}
-	return cfg, path, nil
+	return cfg, nil
+}
+
+func (c config) isDefined(key string) bool {
+	return c.defined != nil && c.defined[key]
+}
+
+// mergeMachineConfig 把仓库配置里旧版本遗留的本机字段作为后备值。
+// 新配置以用户配置为唯一来源；仓库字段只在用户没有写该键时生效，并提示迁移。
+func mergeMachineConfig(user, repository config, source ...string) (config, []string) {
+	merged := user
+	if merged.defined == nil {
+		merged.defined = map[string]bool{}
+	}
+	var warnings []string
+	sourceLabel := "仓库配置"
+	if len(source) > 0 && strings.TrimSpace(source[0]) != "" {
+		sourceLabel = source[0]
+	}
+	copyString := func(key string, dst *string, src string, assigned *string) {
+		if merged.isDefined(key) || !repository.isDefined(key) {
+			return
+		}
+		*dst = src
+		if assigned != nil {
+			*assigned = key
+		}
+		merged.defined[key] = true
+		warnings = append(warnings, fmt.Sprintf("仓库配置中的 %s 已弃用（来源 %s），请迁移到用户配置", key, sourceLabel))
+	}
+	copyString("machine.name", &merged.Machine.Name, repository.Machine.Name, nil)
+	copyString("install.dir", &merged.Install.Dir, repository.Install.Dir, nil)
+	copyString("tools.dir", &merged.Tools.Dir, repository.Tools.Dir, nil)
+	copyString("tools.github_api", &merged.Tools.GithubAPI, repository.Tools.GithubAPI, nil)
+	copyString("tools.mirror", &merged.Tools.Mirror, repository.Tools.Mirror, nil)
+	copyString("tools.self_update", &merged.Tools.SelfUpdate, repository.Tools.SelfUpdate, nil)
+	if !merged.isDefined("tools.autopush") && repository.isDefined("tools.autopush") {
+		value := repository.toolAutopush()
+		merged.Tools.Autopush = &value
+		merged.defined["tools.autopush"] = true
+		warnings = append(warnings, fmt.Sprintf("仓库配置中的 tools.autopush 已弃用（来源 %s），请迁移到用户配置", sourceLabel))
+	}
+	return merged, warnings
 }
 
 func (c *config) normalize() {
 	c.Root = strings.TrimSpace(c.Root)
+	c.Workspace.Root = strings.TrimSpace(c.Workspace.Root)
+	c.Repository.Repo = strings.TrimSpace(c.Repository.Repo)
+	c.Repository.Ref = strings.TrimSpace(c.Repository.Ref)
+	if c.Repository.Repo != "" && c.Repository.Ref == "" {
+		c.Repository.Ref = "main"
+	}
 	c.Install.Dir = strings.TrimSpace(c.Install.Dir)
 	if c.Install.Dir == "" {
 		c.Install.Dir = "~/.agents/skills"
@@ -136,6 +228,13 @@ func (c *config) normalize() {
 
 // rootDir 返回配置里的仓库根目录（支持 ~ 前缀）；为空表示未配置。
 func (c config) rootDir() string {
+	return c.workspaceRoot()
+}
+
+func (c config) workspaceRoot() string {
+	if root := strings.TrimSpace(c.Workspace.Root); root != "" {
+		return expandHome(root)
+	}
 	return expandHome(strings.TrimSpace(c.Root))
 }
 
@@ -160,7 +259,7 @@ func resolveRoot(rootFlag, cfgPath string) (string, error) {
 	if root := cfg.rootDir(); root != "" {
 		r, rerr := findRoot(root)
 		if rerr != nil {
-			return "", fmt.Errorf("配置 %s 的 root = %q 不是有效的仓库根: %w", cfgUsed, cfg.Root, rerr)
+			return "", fmt.Errorf("配置 %s 的 workspace.root = %q 不是有效的本地工作副本: %w", cfgUsed, cfg.workspaceRoot(), rerr)
 		}
 		return r, nil
 	}
@@ -170,7 +269,7 @@ func resolveRoot(rootFlag, cfgPath string) (string, error) {
 	}
 	root, err := findRoot(wd)
 	if err != nil {
-		return "", fmt.Errorf("%w：向上查找 %s / %s 失败；可在 %s 写 root，或用 --root 指定",
+		return "", fmt.Errorf("%w：向上查找 %s / %s 失败；可在 %s 写 [workspace].root，或用 --root 指定",
 			errRootNotFound, skillLockDirName, toolsDirName, defaultUserConfigPath())
 	}
 	return root, nil
@@ -280,12 +379,29 @@ func (c config) registryIndex() string {
 }
 
 func (c config) remoteRepo() string {
-	return strings.TrimSpace(c.Remote.Repo)
+	return c.repositoryRepo()
 }
 
 func (c config) remoteRef() string {
-	if c.Remote.Ref == "" {
+	return c.repositoryRef()
+}
+
+func (c config) repositoryRepo() string {
+	if repo := strings.TrimSpace(c.Repository.Repo); repo != "" {
+		return repo
+	}
+	return strings.TrimSpace(c.Remote.Repo)
+}
+
+func (c config) repositoryRef() string {
+	if strings.TrimSpace(c.Repository.Repo) != "" && strings.TrimSpace(c.Repository.Ref) != "" {
+		return strings.TrimSpace(c.Repository.Ref)
+	}
+	if ref := strings.TrimSpace(c.Remote.Ref); ref != "" {
+		return ref
+	}
+	if c.repositoryRepo() != "" {
 		return "main"
 	}
-	return c.Remote.Ref
+	return ""
 }

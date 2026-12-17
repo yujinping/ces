@@ -24,7 +24,7 @@ func TestInitWritesUserConfig(t *testing.T) {
 	})
 	var resp struct {
 		Path       string `json:"path"`
-		Repo       string `json:"repo"`
+		Repository string `json:"repository"`
 		Ref        string `json:"ref"`
 		Machine    string `json:"machine"`
 		InstallDir string `json:"install_dir"`
@@ -32,15 +32,15 @@ func TestInitWritesUserConfig(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &resp); err != nil {
 		t.Fatalf("init --json 输出不合法: %v\n%s", err, out)
 	}
-	if resp.Path != path || resp.Repo != "https://example.com/s.git" || resp.Ref != "dev" || resp.Machine != "m1" {
+	if resp.Path != path || resp.Repository != "https://example.com/s.git" || resp.Ref != "dev" || resp.Machine != "m1" {
 		t.Fatalf("init --json 字段不对: %+v", resp)
 	}
 	cfg, _, err := loadConfigAt(path)
 	if err != nil {
 		t.Fatalf("init 写的配置读不回来: %v", err)
 	}
-	if cfg.Remote.Repo != "https://example.com/s.git" || cfg.Remote.Ref != "dev" {
-		t.Fatalf("remote 不对: %+v", cfg.Remote)
+	if cfg.Repository.Repo != "https://example.com/s.git" || cfg.Repository.Ref != "dev" {
+		t.Fatalf("repository 不对: %+v", cfg.Repository)
 	}
 	if cfg.Machine.Name != "m1" {
 		t.Fatalf("machine 不对: %q", cfg.Machine.Name)
@@ -70,8 +70,8 @@ func TestInitRefusesOverwriteWithoutForce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Remote.Repo != "https://example.com/new.git" {
-		t.Fatalf("--force 后 repo 不对: %q", cfg.Remote.Repo)
+	if cfg.Repository.Repo != "https://example.com/new.git" {
+		t.Fatalf("--force 后 repository 不对: %q", cfg.Repository.Repo)
 	}
 }
 
@@ -89,7 +89,7 @@ func TestInitDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Remote.Ref != "main" {
+	if cfg.Repository.Ref != "main" {
 		t.Fatalf("ref 默认应为 main，实际 %q", cfg.Remote.Ref)
 	}
 	if strings.TrimSpace(cfg.Machine.Name) == "" {
@@ -106,7 +106,7 @@ func TestInitWithoutRepoStillValid(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Machine.Name != "solo" || cfg.Remote.Repo != "" {
+	if cfg.Machine.Name != "solo" || cfg.Repository.Repo != "" {
 		t.Fatalf("配置不对: %+v", cfg)
 	}
 }
@@ -119,7 +119,7 @@ func TestInitWritesRoot(t *testing.T) {
 		}
 	})
 	var resp struct {
-		Root string `json:"root"`
+		Root string `json:"workspace_root"`
 	}
 	if err := json.Unmarshal([]byte(out), &resp); err != nil {
 		t.Fatalf("init --json 输出不合法: %v\n%s", err, out)
@@ -131,7 +131,7 @@ func TestInitWritesRoot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Root != "~/workspace/agents-skills" {
-		t.Fatalf("root 未写入配置: %q", cfg.Root)
+	if cfg.Workspace.Root != "~/workspace/agents-skills" {
+		t.Fatalf("workspace.root 未写入配置: %q", cfg.Workspace.Root)
 	}
 }

@@ -20,8 +20,8 @@ type app struct {
 	temps  []string
 }
 
-func newApp(rootFlag string) (*app, error) {
-	root, err := resolveRoot(rootFlag, "")
+func newApp(rootFlag, cfgPath string) (*app, error) {
+	root, err := resolveRoot(rootFlag, cfgPath)
 	if err != nil {
 		return nil, err
 	}

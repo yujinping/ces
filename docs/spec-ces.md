@@ -2,6 +2,9 @@
 
 状态：待实施（见 `docs/plan-ces.md`）· 2026-12-16 · 基线 `v0.4.0` · 取代命令名 `skills` / 仓库名 `skillctl`
 
+> 历史设计：本文中的 `.git/ces-pending/` 已被 `docs/spec-repository.md` 取代，待发布记录现保存在
+> `~/.local/state/ces/pending`（`CES_STATE` 可覆盖）。
+
 项目现在同时管**技能**（`skills.lock.d/`）与 **CLI 工具**（`tools.lock.d/`），可执行文件却还叫
 `skills`、仓库叫 `skillctl`。统一改名为 `ces`（Computer Environment Sync）。
 

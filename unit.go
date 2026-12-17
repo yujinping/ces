@@ -119,18 +119,14 @@ func parseUnit(b []byte, path string) (Unit, error) {
 
 // saveUnit 以临时文件 + rename 原子写 <root>/tools/<id>.json。
 func saveUnit(root string, u Unit) error {
-	if err := validateUnit(u); err != nil {
+	b, err := marshalUnit(u)
+	if err != nil {
 		return err
 	}
 	dir := toolsDir(root)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	b, err := json.MarshalIndent(u, "", "  ")
-	if err != nil {
-		return err
-	}
-	b = append(b, '\n')
 	path := unitPath(root, u.ID)
 	tmp, err := os.CreateTemp(dir, ".tools-*")
 	if err != nil {
@@ -149,6 +145,25 @@ func saveUnit(root string, u Unit) error {
 		return cerr
 	}
 	return os.Rename(tmpName, path)
+}
+
+func marshalUnit(u Unit) ([]byte, error) {
+	if err := validateUnit(u); err != nil {
+		return nil, err
+	}
+	b, err := json.MarshalIndent(u, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(b, '\n'), nil
+}
+
+func sameUnitContent(a, b Unit) bool {
+	a.UpdatedBy, a.UpdatedAt = "", ""
+	b.UpdatedBy, b.UpdatedAt = "", ""
+	ab, aerr := json.Marshal(a)
+	bb, berr := json.Marshal(b)
+	return aerr == nil && berr == nil && string(ab) == string(bb)
 }
 
 // validateUnit 按 spec §6 校验：不合法 fail-closed，不猜、不修。

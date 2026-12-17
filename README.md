@@ -70,9 +70,12 @@ ces sync
 `~/.config/ces/config.toml`：
 
 ```toml
-[remote]
+[repository]
 repo = "https://github.com/you/agents-skills.git"
 ref  = "main"
+
+[workspace]
+root = "~/workspace/agents-skills" # 仅本地编辑使用
 
 [install]
 dir = "~/.agents/skills"
@@ -105,11 +108,11 @@ CLI 工具与技能共用同一个仓库：`tools.lock.d/<id>.json` 一工具一
 | `self` | 仓库 latest tag | 调 unit 里的 `self_update_cmd`（支持 `$VERSION/$OS/$ARCH/$TRIPLE` 模板） |
 
 ```bash
-ces tool adopt md2x --repo yujinping/md2x   # command -v → 归类 → 读版本 → 写锁；加 --check 只打印
-ces tool status [--json]                    # 期望/实际/manager/动作；drift 退出 1
-ces tool sync [--dry-run] [--prune]         # 收敛到锁版本；等价 ces sync --only tools
-ces tool upgrade [id...] [--version V]      # 只升不降；成功后写锁 + commit + push（默认并发，--jobs N）
-ces tool rollback <id> [--to V]             # 沿该锁文件的 git 历史退回上一版并同步
+ces tool adopt md2x --repo yujinping/md2x   # command -v → 归类 → 读版本 → 发布锁；--check 只打印
+ces tool status [--json]                    # 对比 repository 锁与本机；drift 退出 1
+ces tool sync [--dry-run] [--prune]         # 收敛到 repository 锁；等价 ces sync --only tools
+ces tool upgrade [id...] [--version V]      # 只升不降；安装校验后发布单工具锁（默认并发，--jobs N）
+ces tool rollback <id> [--to V]             # 从 repository 历史选版本，安装后发布锁
 ces self update [--check] [--version V]     # 自更新：ces-<os>-<arch> + checksums.txt
 ```
 
@@ -132,7 +135,7 @@ ces self update [--check] [--version V]     # 自更新：ces-<os>-<arch> + chec
 }
 ```
 
-`ces` 自身也登记在同一套账里（在技能仓库执行 `ces tool adopt --manager self ces`，生成 `tools.lock.d/ces.json`）：
+`ces` 自身也登记在同一套账里（执行 `ces tool adopt --manager self ces`，会向已配置的 repository 发布 `tools.lock.d/ces.json`）：
 
 ```json
 {
@@ -154,17 +157,17 @@ ces init --repo https://github.com/you/agents-skills.git
 ces sync
 ```
 
-`ces init` 写 `~/.config/ces/config.toml`（remote + 机器名）；已有配置默认拒绝覆盖，加 `--force`。
-仓库配置（没有本地仓库时读用户配置）的 `[tools].self_update = daily|always` 时，`ces sync` 前会检查并自动更新 ces 自身（`CES_NO_SELF_UPDATE=1` 关闭）。
+`ces init` 写 `~/.config/ces/config.toml`（`[repository]`、可选 `[workspace]`、机器名与安装目录）；已有配置默认拒绝覆盖，加 `--force`。
+`[tools].self_update = daily|always` 时，`ces sync` 前会检查并自动更新 ces 自身（`CES_NO_SELF_UPDATE=1` 关闭）。
 
 ## 命令
 
 | 命令 | 作用 |
 | --- | --- |
-| `init` | 写 `~/.config/ces/config.toml`（remote + 机器名） |
-| `add` | 登记技能：集合站索引 / `--repo` / `--vendor` / `--existing` |
-| `update` | 刷新 lock：扫描 builtin、registry pin、vendor 副本；`--migrate` 把 vendor 转 registry |
-| `sync` | 按 lock 部署到安装目录并清理已移除的技能；`--from` 走远端，默认读配置 |
+| `init` | 写用户配置：repository、workspace、机器名和安装目录 |
+| `add` | 在 workspace 登记技能：集合站索引 / `--source` / `--vendor` / `--existing` |
+| `update` | 在 workspace 刷新 lock：builtin、registry pin、vendor 副本；`--migrate` 转 registry |
+| `sync` | 默认按 repository 的 lock 部署；显式 `--root` 才读 workspace |
 | `tool` | 工具锁：`adopt` / `status` / `sync` / `upgrade` / `rollback` |
 | `self` | 自更新：`self update [--check] [--version V]` |
 
@@ -173,13 +176,13 @@ ces update --dry-run      # 看计划
 ces update --check        # 有变化退出 1（不写文件）
 ces update --migrate      # vendor -> registry，删除仓库副本（需 --yes）
 ces sync --dry-run        # 看部署计划
-ces sync --from URL       # 临时覆盖远端仓库
+ces sync --repository URL # 临时覆盖集合仓库（旧 --from 仍兼容）
 ces sync --dir DIR        # 临时覆盖安装目录
 ces sync --no-prune       # 保留 lock 之外的已装技能
 ces update --jobs 9       # 并发数（默认按 CPU 数自动，1~9）
 ```
 
-所有命令支持 `--root DIR`（也可写 `~/.config/ces/config.toml` 的 `root` 一次配好）；`update` / `sync` 支持 `--json`。
+`--root DIR` 只选择本地 workspace；`update` 与 `sync --only skills|tools` 支持 `--json`（同时含技能和工具时不能混用）。工具发布和默认 `sync` 不读取 workspace 作为兜底。
 
 ## lock 格式
 
@@ -212,35 +215,41 @@ ces update --jobs 9       # 并发数（默认按 CPU 数自动，1~9）
 
 ## 配置
 
-- 仓库配置：`<repo>/config/skills/config.toml`（随仓库入库）——`add`、本地 `sync`、`tool *` 读它
-- 用户配置：`~/.config/ces/config.toml`（每台电脑一份；`--config` > `CES_CONFIG` > 默认）——`root`、消费端 `[remote]`/`[install]`、`ces self update`
-- 优先级：命令行参数 > 配置文件 > 内置默认值
-- 样例：[examples/config.toml](examples/config.toml)（复制到 `~/.config/ces/config.toml`）；完整字段见 [docs/usage.md](docs/usage.md#配置)
+- 集合仓库配置 `<repo>/config/skills/config.toml`（随仓库入库）只放 `[registry]` 等共享配置。
+- 用户配置 `~/.config/ces/config.toml`（每台电脑一份；`--config` > `CES_CONFIG` > 默认）保存 `[repository]`、`[workspace]`、`[machine]`、`[install]`、`[tools]`。
+- 优先级：命令行参数 > 用户配置；仓库里的本机旧字段在一个兼容周期内仅作后备并告警。
+- 样例：[examples/config.toml](examples/config.toml)（复制到 `~/.config/ces/config.toml`）；完整字段见 [docs/usage.md](docs/usage.md#配置)。
 
 ```toml
 # 用户配置 ~/.config/ces/config.toml
-root = "~/workspace/agents-skills"  # 仓库根，等同 --root；每台电脑配一次
-
-[remote]                            # 消费端：没有本地仓库时从这儿 sync
+[repository]
 repo = "https://github.com/you/agents-skills.git"
 ref  = "main"
 
+[workspace]
+root = "~/workspace/agents-skills" # 仅 add/update 和显式 sync --root 使用
+
+[machine]
+name = "mac-mini"
+
 [install]
 dir = "~/.agents/skills"
+
+[tools]
+dir = "~/.local/bin"
+autopush = true
+github_api = "https://api.github.com"
+mirror = ""
+self_update = "daily"
 ```
 
 ```toml
-# 仓库配置 <repo>/config/skills/config.toml
-[install]
-dir = "~/.agents/skills"
-
+# 集合仓库 config/skills/config.toml
 [registry]
-index = "https://example.com/skills.json"  # 仅 add 使用
+index = "https://example.com/skills.json"
 ```
 
-配好 `root` 后，在任意目录跑 `ces add/update/sync` 都不用再带 `--root`；
-省略时仍从当前目录向上查找 `skills.lock.d/` / `tools.lock.d/`。
-
+配好 `[workspace].root` 后，`ces add/update` 可在任意目录使用；默认 `ces sync` 和所有工具发布命令仍使用 `[repository]`。本地命令省略 workspace 时从当前目录向上查找。
 ## 注意
 
 - `sync` 是强制部署：直接改 `~/.agents/skills` 的内容会在下次 `sync` 被覆盖；要改请改仓库里的 `skills/<name>`，跑 `update` 再 `sync`。
@@ -248,7 +257,7 @@ index = "https://example.com/skills.json"  # 仅 add 使用
 - `sync` 默认只清理“自己装过、且已不在 lock 里”的技能；首次运行或没有
   `.skills-manifest.json` 时只安装不删除，手工放的目录永远不动。
 - 私有 HTTPS 仓库请先配置 git credential helper；ces 不会交互式询问密码。
-- 镜像缓存在 `~/.cache/ces/mirrors`（`CES_CACHE` 可覆盖），删除后会重建。
+- 上游镜像与集合仓库缓存在 `~/.cache/ces`（`CES_CACHE` 可覆盖），删除后会重建；待发布状态在 `~/.local/state/ces`（`CES_STATE` 可覆盖）。
 
 ## 文档
 
