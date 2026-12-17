@@ -262,6 +262,17 @@ grep -q 'name = "e2e-mini"' "$WORK/init-config.toml" || fail "init 配置缺机�
 expect 0 "$BIN" sync --config "$WORK/init-config.toml"
 [ -f "$WORK/install-init/remote/SKILL.md" ] || fail "init 后 sync 未安装技能"
 
+say "19. 用户配置 root：不带 --root 也能用"
+expect 0 "$BIN" init --root "$REPO" --config "$WORK/root-config.toml"
+grep -q "^root = \"$REPO\"" "$WORK/root-config.toml" || fail "init 未写 root"
+expect 0 "$BIN" sync --config "$WORK/root-config.toml" --dir "$WORK/install-root"
+[ -f "$WORK/install-root/remote/SKILL.md" ] || fail "配置 root 未生效"
+cat >"$HOME/.config/ces/config.toml" <<EOF
+root = "$REPO"
+EOF
+expect 0 "$BIN" sync
+[ -f "$HOME/.agents/skills/remote/SKILL.md" ] || fail "~/.config/ces/config.toml 的 root 未生效"
+
 if [ "$FAILED" -ne 0 ]; then
 	echo
 	echo "有失败项"

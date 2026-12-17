@@ -17,7 +17,6 @@ func TestInitWritesUserConfig(t *testing.T) {
 			"--ref", "dev",
 			"--dir", "~/skills",
 			"--machine", "m1",
-			"--tools-dir", "~/bin",
 			"--json",
 		}); code != 0 {
 			t.Fatalf("init 退出码 %d", code)
@@ -29,12 +28,11 @@ func TestInitWritesUserConfig(t *testing.T) {
 		Ref        string `json:"ref"`
 		Machine    string `json:"machine"`
 		InstallDir string `json:"install_dir"`
-		ToolsDir   string `json:"tools_dir"`
 	}
 	if err := json.Unmarshal([]byte(out), &resp); err != nil {
 		t.Fatalf("init --json 输出不合法: %v\n%s", err, out)
 	}
-	if resp.Path != path || resp.Repo != "https://example.com/s.git" || resp.Ref != "dev" || resp.Machine != "m1" || resp.ToolsDir != "~/bin" {
+	if resp.Path != path || resp.Repo != "https://example.com/s.git" || resp.Ref != "dev" || resp.Machine != "m1" {
 		t.Fatalf("init --json 字段不对: %+v", resp)
 	}
 	cfg, _, err := loadConfigAt(path)
@@ -47,8 +45,8 @@ func TestInitWritesUserConfig(t *testing.T) {
 	if cfg.Machine.Name != "m1" {
 		t.Fatalf("machine 不对: %q", cfg.Machine.Name)
 	}
-	if cfg.Install.Dir != "~/skills" || cfg.Tools.Dir != "~/bin" {
-		t.Fatalf("目录不对: %+v %+v", cfg.Install, cfg.Tools)
+	if cfg.Install.Dir != "~/skills" {
+		t.Fatalf("安装目录不对: %+v", cfg.Install)
 	}
 }
 
@@ -110,5 +108,30 @@ func TestInitWithoutRepoStillValid(t *testing.T) {
 	}
 	if cfg.Machine.Name != "solo" || cfg.Remote.Repo != "" {
 		t.Fatalf("配置不对: %+v", cfg)
+	}
+}
+
+func TestInitWritesRoot(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	out := captureStdout(t, func() {
+		if code := cmdInit([]string{"--config", path, "--root", "~/workspace/agents-skills", "--json"}); code != 0 {
+			t.Fatalf("init 退出码 %d", code)
+		}
+	})
+	var resp struct {
+		Root string `json:"root"`
+	}
+	if err := json.Unmarshal([]byte(out), &resp); err != nil {
+		t.Fatalf("init --json 输出不合法: %v\n%s", err, out)
+	}
+	if resp.Root != "~/workspace/agents-skills" {
+		t.Fatalf("init --json root = %q", resp.Root)
+	}
+	cfg, _, err := loadConfigAt(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Root != "~/workspace/agents-skills" {
+		t.Fatalf("root 未写入配置: %q", cfg.Root)
 	}
 }

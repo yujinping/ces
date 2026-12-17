@@ -1,0 +1,6 @@
+# 用户配置样例：复制到 ~/.config/ces/config.toml（或 CES_CONFIG / --config 指向的文件）。
+# 每台电脑一份，不进 git；其他字段见 docs/usage.md「配置」。
+
+# 仓库根目录：等同 --root。配好之后在任意目录跑 ces add/update/sync 都不用再带 --root。
+# 省略时从当前目录向上查找 skills.lock.d/ / tools.lock.d/。
+root = "~/workspace/agents-skills"

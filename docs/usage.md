@@ -60,12 +60,13 @@ skills.lock.d/
 
 ```bash
 ces init --repo https://github.com/you/agents-skills.git
-ces init --repo ... --ref main --dir ~/.agents/skills --machine mac-mini --tools-dir ~/.local/bin
+ces init --repo ... --ref main --dir ~/.agents/skills --machine mac-mini
+ces init --root ~/workspace/agents-skills   # 把仓库根写进用户配置（等同默认 --root）
 ces init --repo ... --force   # 覆盖已有 ~/.config/ces/config.toml
 ```
 
 - 写 `--config` > `CES_CONFIG` > `~/.config/ces/config.toml`；文件已存在且没 `--force` 时退出 2。
-- 写入 `[machine] name`、`[remote] repo/ref`（给了 `--repo` 时）、以及可选的 `[install]` / `[tools]` 目录。
+- 写入 `root`（给了 `--root` 时）、`[machine] name`、`[remote] repo/ref`（给了 `--repo` 时）、以及可选的 `[install]` 目录。
 - 新机器三步：`install.sh` → `ces init --repo ...` → `ces sync`。
 
 ## add
@@ -204,45 +205,75 @@ ces self update --version 0.4.0 # 锁定版本（也支持降级）
 
 - 来源固定 `yujinping/ces` release：资产 `ces-<os>-<arch>`，校验和取 `checksums.txt`。
 - sha256 不匹配或下载失败时原二进制不变、退出 2。
-- `[tools].self_update = off|daily|always`：`sync` 前自动检查；`daily` 用 24h 缓存
+- `[tools].self_update = off|daily|always`（读仓库配置；没找到本地仓库时读用户配置）：`sync` 前自动检查；`daily` 用 24h 缓存
   （`$CES_CACHE/self-update.json` 或 `~/.cache/ces/self-update.json`），失败只告警不阻断；
   `CES_NO_SELF_UPDATE=1` 关闭自动检查，`--dry-run` 不触发。
 
 ## 配置
 
-作者仓库：`<repo>/config/skills/config.toml`（数据契约，不随 CLI 改名）。
-消费端：`~/.config/ces/config.toml`（`--config` > `CES_CONFIG` > 默认）。
+两个配置文件，读的地方不同：
+
+- 仓库配置 `<repo>/config/skills/config.toml`（随仓库入库）：`add`、本地 `sync`、`tool *` 读它（`sync` / `tool *` 可用 `--config` 换成别的文件）。
+- 用户配置 `~/.config/ces/config.toml`（每台电脑一份，不进 git；`--config` > `CES_CONFIG` > 默认）：找仓库根用的 `root`、消费端 `sync` 的 `[remote]` / `[install]`、`ces self update`。
+- 样例：[examples/config.toml](../examples/config.toml)（复制到 `~/.config/ces/config.toml`）。
+
+仓库配置：
 
 ```toml
 [install]
-dir = "~/.agents/skills"
+dir = "~/.agents/skills"                   # 本地 sync 的技能安装目录
 
 [registry]
-index = "https://example.com/skills.json"
+index = "https://example.com/skills.json"  # ces add 用
 
-[remote]
+[machine]
+name = "mac-mini"                          # tools 的 machines 过滤 / updated_by；省略用主机名
+
+[tools]
+dir = "~/.local/bin"                       # 工具默认安装目录
+autopush = true                            # tool upgrade 成功后自动 commit + push
+github_api = "https://api.github.com"
+mirror = ""                                # 可选下载镜像前缀
+self_update = "daily"                      # off | daily | always：本地 sync 前自动检查 ces 自身
+```
+
+用户配置：
+
+```toml
+root = "~/workspace/agents-skills"         # 仓库根，等同 --root
+
+[remote]                                   # 消费端：没有本地仓库时 sync 从远端拉
 repo = "https://github.com/you/agents-skills.git"
 ref  = "main"
 
+[install]
+dir = "~/.agents/skills"                   # 消费端 sync 的技能安装目录
+
 [machine]
-name = "mac-mini"          # updated_by / 语义合并用
+name = "mac-mini"                          # 工具锁冲突合并的 merged-by；省略用主机名
 
 [tools]
-dir = "~/.local/bin"       # 工具默认安装目录
-autopush = true            # tool upgrade 成功后自动 commit + push
-github_api = "https://api.github.com"
-mirror = ""                # 可选下载镜像前缀
-self_update = "daily"      # off | daily | always
+github_api = "https://api.github.com"      # ces self update 查 release 用
+mirror = ""                                # ces self update 的下载镜像前缀
+self_update = "daily"                      # 没找到本地仓库时，sync 前自动检查 ces 自身
 ```
 
 优先级：命令行参数 > 配置文件 > 内置默认值。
 
 | 配置 | 覆盖参数 |
 | --- | --- |
+| `root`（用户） | `--root` |
 | `install.dir` | `--dir` |
 | `remote.repo` | `--from` |
 | `remote.ref` | `--ref` |
-| `registry.index` | `add --registry` |
+| `registry.index`（仓库） | `add --registry` |
+
+`root` 是每台电脑自己的仓库根：配一次之后，`add` / `update` / `sync` / `tool *` 在任意目录
+都不必再带 `--root`。解析顺序：`--root` > 配置 `root` > 从当前目录向上查找。
+配置的 `root` 指不到仓库时直接报错，不会悄悄回落到别的仓库。
+`ces init --root DIR` 会把 `root` 写进用户配置。
+
+用户配置里的 `[registry]`、`[tools].dir`、`[tools].autopush` 不生效；这些只在仓库配置里读。
 
 `--dry-run` / `--merge` / `--check` 这类行为开关不进配置。
 

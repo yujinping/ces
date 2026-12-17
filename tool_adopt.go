@@ -20,7 +20,7 @@ func cmdToolAdopt(args []string) int {
 	fs := flag.NewFlagSet("tool adopt", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	root, jsonOut := commonFlags(fs)
-	cfgPath := fs.String("config", "", "配置文件（默认仓库 config 或 ~/.config/skills/config.toml）")
+	cfgPath := fs.String("config", "", "配置文件（默认仓库 config 或 ~/.config/ces/config.toml）")
 	managerFlag := fs.String("manager", "", "覆盖自动归类（release / npm / brew / self）")
 	repoFlag := fs.String("repo", "", "GitHub 仓库 owner/name（release / self）")
 	tagFlag := fs.String("tag", "", "tag 模板（默认从 release 推断，如 v$VERSION）")
@@ -40,12 +40,12 @@ func cmdToolAdopt(args []string) int {
 	}
 
 	rootDir := ""
-	if *root != "" {
-		rootDir = expandHome(*root)
+	if v := strings.TrimSpace(*root); v != "" {
+		rootDir = expandHome(v)
 	} else {
-		r, err := findRoot(defaultRoot(""))
-		if err != nil {
-			return fail(err)
+		r, rerr := resolveRoot("", *cfgPath)
+		if rerr != nil {
+			return fail(rerr)
 		}
 		rootDir = r
 	}

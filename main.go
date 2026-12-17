@@ -15,7 +15,7 @@ var version = "0.5.0"
 const usageText = `ces — 计算机环境同步（技能 + CLI 工具，lock 入库、update 刷新、sync 部署）
 
 用法:
-  ces init   [--repo URL] [--ref REF] [--dir DIR] [--machine NAME] [--config FILE] [--force]
+  ces init   [--root DIR] [--repo URL] [--ref REF] [--dir DIR] [--machine NAME] [--config FILE] [--force]
   ces add    <技能> [--repo URL] [--registry URL] [--ref REF] [--path DIR] [--commit SHA] [--vendor] [--existing] [--force]
   ces update [--dry-run] [--merge] [--to REF] [--migrate] [--yes] [--check] [--jobs N] [技能...]
   ces sync   [--dry-run] [--from URL] [--ref REF] [--dir DIR] [--config FILE] [--jobs N] [--no-prune] [--only all|skills|tools]
@@ -24,7 +24,8 @@ const usageText = `ces — 计算机环境同步（技能 + CLI 工具，lock �
   ces version | help
 
 通用参数:
-  --root DIR  仓库根（默认从当前目录向上查找 skills.lock.d/ 或 .git + skills/）
+  --root DIR  仓库根（默认用 ~/.config/ces/config.toml 的 root，否则从当前目录向上查找
+              skills.lock.d/ 或 .git + skills/）
 
 说明:
   skills.lock.d/ 是唯一清单（一技能一文件）：registry 从官方仓库拉，builtin 是仓库里的 skills/<name>，
@@ -33,6 +34,7 @@ const usageText = `ces — 计算机环境同步（技能 + CLI 工具，lock �
   sync 默认清理“上次装过、但已不在 lock 里”的技能（靠安装目录的 .skills-manifest.json
   记录，不碰手工放的目录）；没有本地记录时只安装不删除；--no-prune 可关闭清理。
   作者机：add/update 后用 git 自己提交推送；消费机：sync 加 --from 或配置 [remote] repo。
+  每台机器把仓库根写进 ~/.config/ces/config.toml 的 root 后，add/update/sync 不必再带 --root。
   update 每次都对账 skills/：新目录自动登记为 builtin，目录已删除的条目自动移除；
   没有有效 SKILL.md 的空目录/草稿目录不登记，原本登记过的条目也会随之移除；
   没有 skills/ 目录时跳过清理，避免只签出 lock 的仓库误删。
@@ -105,7 +107,7 @@ func resolveJobs(flagVal, tasks int) int {
 
 // commonFlags 注册所有子命令共用的参数。
 func commonFlags(fs *flag.FlagSet) (root *string, jsonOut *bool) {
-	root = fs.String("root", "", "仓库根目录（默认向上查找）")
+	root = fs.String("root", "", "仓库根目录（默认用配置 root，或向上查找）")
 	jsonOut = fs.Bool("json", false, "以 JSON 输出")
 	return root, jsonOut
 }

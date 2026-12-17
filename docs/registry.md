@@ -5,6 +5,8 @@ ces 不托管、不缓存技能正文（只有 `git` 的 bare mirror 缓存）�
 
 ## 配置
 
+写在仓库配置 `<repo>/config/skills/config.toml`（用户配置里的 `[registry]` 不生效）：
+
 ```toml
 [registry]
 index = "https://example.com/skills.json"

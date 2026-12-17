@@ -26,7 +26,7 @@ func cmdToolUpgrade(args []string) int {
 	fs := flag.NewFlagSet("tool upgrade", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	root, jsonOut := commonFlags(fs)
-	cfgPath := fs.String("config", "", "配置文件（默认仓库 config 或 ~/.config/skills/config.toml）")
+	cfgPath := fs.String("config", "", "配置文件（默认仓库 config 或 ~/.config/ces/config.toml）")
 	dir := fs.String("dir", "", "安装目录（默认配置 [tools].dir）")
 	toVersion := fs.String("version", "", "升级到指定版本（默认最新）")
 	noPush := fs.Bool("no-push", false, "只本地提交，不推送")
@@ -35,7 +35,7 @@ func cmdToolUpgrade(args []string) int {
 	if !parseOrFail(fs, args) {
 		return 2
 	}
-	rootDir, err := findRoot(defaultRoot(*root))
+	rootDir, err := resolveRoot(*root, *cfgPath)
 	if err != nil {
 		return fail(err)
 	}

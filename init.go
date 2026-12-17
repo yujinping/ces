@@ -9,24 +9,24 @@ import (
 	"strings"
 )
 
-// cmdInit 为新机器写用户配置（~/.config/skills/config.toml）：
-// remote + 机器名，可选安装目录与工具目录。
+// cmdInit 为新机器写用户配置（~/.config/ces/config.toml）：
+// 仓库根 + remote + 机器名，可选安装目录。
 func cmdInit(args []string) int {
 	fs := flag.NewFlagSet("init", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
+	rootDir := fs.String("root", "", "仓库根目录（config root，等同 --root）")
 	repo := fs.String("repo", "", "技能仓库地址（remote.repo）")
 	ref := fs.String("ref", "main", "技能仓库 ref（remote.ref）")
 	installDir := fs.String("dir", "", "技能安装目录（install.dir，默认 ~/.agents/skills）")
 	machine := fs.String("machine", "", "机器名（machine.name，默认主机名）")
-	toolsDir := fs.String("tools-dir", "", "工具安装目录（tools.dir，默认 ~/.local/bin）")
-	cfgPath := fs.String("config", "", "配置文件路径（默认 ~/.config/skills/config.toml）")
+	cfgPath := fs.String("config", "", "配置文件路径（默认 ~/.config/ces/config.toml）")
 	force := fs.Bool("force", false, "覆盖已有配置文件")
 	jsonOut := fs.Bool("json", false, "以 JSON 输出")
 	if !parseOrFail(fs, args) {
 		return 2
 	}
 	if fs.NArg() != 0 {
-		return fail(fmt.Errorf("用法: ces init [--repo URL] [--ref REF] [--dir DIR] [--machine NAME]"))
+		return fail(fmt.Errorf("用法: ces init [--root DIR] [--repo URL] [--ref REF] [--dir DIR] [--machine NAME]"))
 	}
 
 	path := strings.TrimSpace(*cfgPath)
@@ -54,9 +54,9 @@ func cmdInit(args []string) int {
 		refVal = "main"
 	}
 	installVal := strings.TrimSpace(*installDir)
-	toolsVal := strings.TrimSpace(*toolsDir)
+	rootVal := strings.TrimSpace(*rootDir)
 
-	content := renderInitConfig(name, repoVal, refVal, installVal, toolsVal)
+	content := renderInitConfig(rootVal, name, repoVal, refVal, installVal)
 
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return fail(fmt.Errorf("创建配置目录失败: %w", err))
@@ -88,12 +88,12 @@ func cmdInit(args []string) int {
 	if *jsonOut {
 		printJSON(struct {
 			Path       string `json:"path"`
+			Root       string `json:"root,omitempty"`
 			Repo       string `json:"repo"`
 			Ref        string `json:"ref"`
 			Machine    string `json:"machine"`
 			InstallDir string `json:"install_dir,omitempty"`
-			ToolsDir   string `json:"tools_dir,omitempty"`
-		}{path, repoVal, refVal, name, installVal, toolsVal})
+		}{path, rootVal, repoVal, refVal, name, installVal})
 		return 0
 	}
 	fmt.Printf("已写入 %s\n", path)
@@ -101,8 +101,11 @@ func cmdInit(args []string) int {
 }
 
 // renderInitConfig 生成最小可读的 TOML；只写用户给出的字段，空段省略。
-func renderInitConfig(machine, repo, ref, installDir, toolsDir string) string {
+func renderInitConfig(root, machine, repo, ref, installDir string) string {
 	var b strings.Builder
+	if root != "" {
+		b.WriteString("root = " + strconv.Quote(root) + "\n\n")
+	}
 	b.WriteString("[machine]\n")
 	b.WriteString("name = " + strconv.Quote(machine) + "\n")
 	if repo != "" {
@@ -113,10 +116,6 @@ func renderInitConfig(machine, repo, ref, installDir, toolsDir string) string {
 	if installDir != "" {
 		b.WriteString("\n[install]\n")
 		b.WriteString("dir = " + strconv.Quote(installDir) + "\n")
-	}
-	if toolsDir != "" {
-		b.WriteString("\n[tools]\n")
-		b.WriteString("dir = " + strconv.Quote(toolsDir) + "\n")
 	}
 	return b.String()
 }

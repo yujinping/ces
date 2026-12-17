@@ -94,7 +94,11 @@ func repoHasTools(args []string) bool {
 	if v, ok := flagValue(args, "root"); ok {
 		root = v
 	}
-	rootDir, err := findRoot(defaultRoot(root))
+	cfgPath := ""
+	if v, ok := flagValue(args, "config"); ok {
+		cfgPath = v
+	}
+	rootDir, err := resolveRoot(root, cfgPath)
 	if err != nil {
 		return false
 	}

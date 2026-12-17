@@ -322,7 +322,7 @@ func autoUpdateConfig(args []string) (config, bool) {
 	if v, ok := flagValue(args, "root"); ok {
 		root = v
 	}
-	if rootDir, err := findRoot(defaultRoot(root)); err == nil {
+	if rootDir, err := resolveRoot(root, ""); err == nil {
 		if cfg, _, cerr := loadConfig(rootDir, ""); cerr == nil {
 			return cfg, true
 		}
@@ -336,7 +336,7 @@ func autoUpdateConfig(args []string) (config, bool) {
 func cmdSelfUpdate(args []string) int {
 	fs := flag.NewFlagSet("self update", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
-	cfgPath := fs.String("config", "", "配置文件（默认 ~/.config/skills/config.toml）")
+	cfgPath := fs.String("config", "", "配置文件（默认 ~/.config/ces/config.toml）")
 	check := fs.Bool("check", false, "只检查是否有新版本（有更新退出 1）")
 	want := fs.String("version", "", "更新到指定版本（默认最新）")
 	jsonOut := fs.Bool("json", false, "以 JSON 输出")

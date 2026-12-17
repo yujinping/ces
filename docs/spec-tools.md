@@ -96,7 +96,7 @@ driver 注册表按 `manager` 取；`kind` 决定走哪张表。`ApplyOpts` 至�
 
 | manager | 解析 | 安装 | 精确版本 |
 | --- | --- | --- | --- |
-| `release` | GitHub API `/releases/latest` 或指定 tag；`asset`/`tag` 模板展开 `$VERSION`/`$OS`/`$ARCH`/`$TRIPLE` | 下载 → `sums` 校验 → 原子替换（备份 `<cmd>.bak-<老版本>`） | 是 |
+| `release` | `github.com/<repo>/releases/latest` 跳转取 tag（指定版本走 tag 模板），不调 API；`asset`/`sums` 模板展开 `$VERSION`/`$OS`/`$ARCH`/`$TRIPLE` | 下载 → `sums` 校验 → 原子替换（备份 `<cmd>.bak-<老版本>`） | 是 |
 | `npm` | `npm view <pkg> dist-tags.latest` / 指定版本 | `npm i -g <pkg>@<version>` | 是 |
 | `brew` | `brew info --json` | **不替换**；`upgrade` 提示 `brew upgrade`，`sync` 记 drift | 否（标 `blocked: managed`） |
 | `self` | 约定仓库 tag | 调 `self_update_cmd` 官方更新命令（支持 `$VERSION` 模板） | 视工具 |
@@ -148,18 +148,23 @@ push 失败**不丢状态**：提交留在本地，写 `.git/ces-pending/<id>.js
 
 ## 7. 配置与环境变量
 
+`tool sync/status/upgrade/adopt/rollback` 读仓库配置 `<repo>/config/skills/config.toml`（`--config` 可覆盖）：
+
 ```toml
-# ~/.config/ces/config.toml
 [machine]
-name = "mac-mini"
+name = "mac-mini"           # tools 的 machines 过滤 / updated_by
 
 [tools]
 dir = "~/.local/bin"        # 工具默认安装目录
 autopush = true             # upgrade 后自动 commit+push
 github_api = "https://api.github.com"
 mirror = ""                 # 可选：https://gh.catmak.name/https://github.com
-self_update = "daily"       # off | daily | always
+self_update = "daily"       # off | daily | always：sync 前自动检查 ces 自身
 ```
+
+用户配置 `~/.config/ces/config.toml` 里被读取的字段：`root`（仓库根，等同 `--root`）；
+`[tools].self_update`（没找到本地仓库时 `sync` 前的自动检查）、`[tools].github_api` / `mirror`（`ces self update` 用）；
+`[machine].name`（工具锁冲突合并的 `merged-by`）。`[tools].dir`、`[tools].autopush` 只从仓库配置读。
 
 环境变量（优先级更高，测试用）：`CES_GH_API`、`CES_GH_MIRROR`、`CES_NO_SELF_UPDATE`、`CES_CACHE`。
 

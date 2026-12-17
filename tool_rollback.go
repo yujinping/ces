@@ -13,7 +13,7 @@ func cmdToolRollback(args []string) int {
 	fs := flag.NewFlagSet("tool rollback", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	root := fs.String("root", "", "仓库根目录（默认向上查找）")
-	cfgPath := fs.String("config", "", "配置文件（默认仓库 config 或 ~/.config/skills/config.toml）")
+	cfgPath := fs.String("config", "", "配置文件（默认仓库 config 或 ~/.config/ces/config.toml）")
 	dir := fs.String("dir", "", "工具安装目录（默认配置 [tools].dir）")
 	to := fs.String("to", "", "回滚到指定版本（默认上一版）")
 	dry := fs.Bool("dry-run", false, "只显示将回滚到的版本，不改锁、不安装")
@@ -28,12 +28,12 @@ func cmdToolRollback(args []string) int {
 		return fail(fmt.Errorf("工具 id %q 不合法（小写字母、数字、连字符）", id))
 	}
 	rootDir := ""
-	if *root != "" {
-		rootDir = expandHome(*root)
+	if v := strings.TrimSpace(*root); v != "" {
+		rootDir = expandHome(v)
 	} else {
-		r, err := findRoot(defaultRoot(""))
-		if err != nil {
-			return fail(err)
+		r, rerr := resolveRoot("", *cfgPath)
+		if rerr != nil {
+			return fail(rerr)
 		}
 		rootDir = r
 	}

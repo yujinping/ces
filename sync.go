@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -26,7 +27,7 @@ func cmdSyncSkills(args []string) int {
 	from := fs.String("from", "", "远端技能仓库 URL（省略时用本地仓库或用户配置的 remote.repo）")
 	ref := fs.String("ref", "", "远端 ref（默认配置值或 main）")
 	dir := fs.String("dir", "", "安装目录（默认配置 [install].dir）")
-	cfgPath := fs.String("config", "", "配置文件（默认仓库 config 或 ~/.config/skills/config.toml）")
+	cfgPath := fs.String("config", "", "配置文件（默认仓库 config 或 ~/.config/ces/config.toml）")
 	only := fs.String("only", "all", "同步范围 all|skills|tools（由 cmdSync 分发）")
 	_ = only
 	dry := fs.Bool("dry-run", false, "只显示计划，不改文件")
@@ -37,16 +38,8 @@ func cmdSyncSkills(args []string) int {
 		return 2
 	}
 
-	start := *root
-	if start == "" {
-		wd, err := os.Getwd()
-		if err != nil {
-			return fail(err)
-		}
-		start = wd
-	}
-	_, rootErr := findRoot(start)
-	if *root != "" && rootErr != nil {
+	rootDir, rootErr := resolveRoot(*root, *cfgPath)
+	if rootErr != nil && !errors.Is(rootErr, errRootNotFound) {
 		return fail(rootErr)
 	}
 	remoteMode := *from != ""
@@ -56,7 +49,7 @@ func cmdSyncSkills(args []string) int {
 	var cfgUsed string
 	var err error
 	if !remoteMode && rootErr == nil {
-		a, err = newApp(*root)
+		a, err = newApp(rootDir)
 		if err != nil {
 			return fail(err)
 		}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -14,6 +15,8 @@ const configRelPath = "config/skills/config.toml"
 
 // config 是仓库配置或用户配置的公共结构。
 type config struct {
+	// Root 是仓库根目录（等同 --root），通常只写在用户配置 ~/.config/ces/config.toml。
+	Root     string         `toml:"root"`
 	Machine  machineConfig  `toml:"machine"`
 	Install  installConfig  `toml:"install"`
 	Registry registryConfig `toml:"registry"`
@@ -104,6 +107,7 @@ func loadConfigAt(path string) (config, string, error) {
 }
 
 func (c *config) normalize() {
+	c.Root = strings.TrimSpace(c.Root)
 	c.Install.Dir = strings.TrimSpace(c.Install.Dir)
 	if c.Install.Dir == "" {
 		c.Install.Dir = "~/.agents/skills"
@@ -128,6 +132,48 @@ func (c *config) normalize() {
 	if c.Tools.SelfUpdate == "" {
 		c.Tools.SelfUpdate = "off"
 	}
+}
+
+// rootDir 返回配置里的仓库根目录（支持 ~ 前缀）；为空表示未配置。
+func (c config) rootDir() string {
+	return expandHome(strings.TrimSpace(c.Root))
+}
+
+// errRootNotFound 表示既没有 --root / 配置 root，从当前目录向上也没找到仓库。
+var errRootNotFound = errors.New("未找到仓库根")
+
+// resolveRoot 决定仓库根：--root 显式指定 > 用户配置 root > 从当前目录向上查找。
+// cfgPath 是 --config 的值；为空时读 CES_CONFIG / ~/.config/ces/config.toml。
+// 找不到（且没配置过）时返回 errRootNotFound，调用方可据此决定是否走远端模式。
+func resolveRoot(rootFlag, cfgPath string) (string, error) {
+	if v := strings.TrimSpace(rootFlag); v != "" {
+		root, rerr := findRoot(expandHome(v))
+		if rerr != nil {
+			return "", fmt.Errorf("--root %s: %w", v, rerr)
+		}
+		return root, nil
+	}
+	cfg, cfgUsed, err := loadUserConfig(cfgPath)
+	if err != nil {
+		return "", err
+	}
+	if root := cfg.rootDir(); root != "" {
+		r, rerr := findRoot(root)
+		if rerr != nil {
+			return "", fmt.Errorf("配置 %s 的 root = %q 不是有效的仓库根: %w", cfgUsed, cfg.Root, rerr)
+		}
+		return r, nil
+	}
+	wd, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	root, err := findRoot(wd)
+	if err != nil {
+		return "", fmt.Errorf("%w：向上查找 %s / %s 失败；可在 %s 写 root，或用 --root 指定",
+			errRootNotFound, skillLockDirName, toolsDirName, defaultUserConfigPath())
+	}
+	return root, nil
 }
 
 func (c *config) validate() error {

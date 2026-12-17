@@ -67,7 +67,7 @@ func cmdToolSync(args []string) int {
 	fs.String("from", "", "（工具同步不使用）")
 	fs.String("ref", "", "（工具同步不使用）")
 	fs.Bool("no-prune", false, "（工具同步不使用）")
-	cfgPath := fs.String("config", "", "配置文件（默认仓库 config 或 ~/.config/skills/config.toml）")
+	cfgPath := fs.String("config", "", "配置文件（默认仓库 config 或 ~/.config/ces/config.toml）")
 	dir := fs.String("dir", "", "工具安装目录（默认配置 [tools].dir）")
 	dry := fs.Bool("dry-run", false, "只显示计划，不改文件")
 	prune := fs.Bool("prune", false, "清理不在 lock 里的已装工具（默认不删）")
@@ -75,7 +75,7 @@ func cmdToolSync(args []string) int {
 	if !parseOrFail(fs, args) {
 		return 2
 	}
-	rootDir, err := findRoot(defaultRoot(*root))
+	rootDir, err := resolveRoot(*root, *cfgPath)
 	if err != nil {
 		return fail(err)
 	}

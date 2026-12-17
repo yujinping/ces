@@ -155,7 +155,7 @@ ces sync
 ```
 
 `ces init` 写 `~/.config/ces/config.toml`（remote + 机器名）；已有配置默认拒绝覆盖，加 `--force`。
-`[tools].self_update = daily|always` 时，`ces sync` 前会检查并自动更新 ces 自身（`CES_NO_SELF_UPDATE=1` 关闭）。
+仓库配置（没有本地仓库时读用户配置）的 `[tools].self_update = daily|always` 时，`ces sync` 前会检查并自动更新 ces 自身（`CES_NO_SELF_UPDATE=1` 关闭）。
 
 ## 命令
 
@@ -179,7 +179,7 @@ ces sync --no-prune       # 保留 lock 之外的已装技能
 ces update --jobs 9       # 并发数（默认按 CPU 数自动，1~9）
 ```
 
-所有命令支持 `--root DIR`；`update` / `sync` 支持 `--json`。
+所有命令支持 `--root DIR`（也可写 `~/.config/ces/config.toml` 的 `root` 一次配好）；`update` / `sync` 支持 `--json`。
 
 ## lock 格式
 
@@ -212,21 +212,34 @@ ces update --jobs 9       # 并发数（默认按 CPU 数自动，1~9）
 
 ## 配置
 
-- 作者：`<repo>/config/skills/config.toml`
-- 消费：`~/.config/ces/config.toml`（`--config` > `CES_CONFIG` > 默认）
+- 仓库配置：`<repo>/config/skills/config.toml`（随仓库入库）——`add`、本地 `sync`、`tool *` 读它
+- 用户配置：`~/.config/ces/config.toml`（每台电脑一份；`--config` > `CES_CONFIG` > 默认）——`root`、消费端 `[remote]`/`[install]`、`ces self update`
 - 优先级：命令行参数 > 配置文件 > 内置默认值
+- 样例：[examples/config.toml](examples/config.toml)（复制到 `~/.config/ces/config.toml`）；完整字段见 [docs/usage.md](docs/usage.md#配置)
 
 ```toml
+# 用户配置 ~/.config/ces/config.toml
+root = "~/workspace/agents-skills"  # 仓库根，等同 --root；每台电脑配一次
+
+[remote]                            # 消费端：没有本地仓库时从这儿 sync
+repo = "https://github.com/you/agents-skills.git"
+ref  = "main"
+
+[install]
+dir = "~/.agents/skills"
+```
+
+```toml
+# 仓库配置 <repo>/config/skills/config.toml
 [install]
 dir = "~/.agents/skills"
 
 [registry]
 index = "https://example.com/skills.json"  # 仅 add 使用
-
-[remote]
-repo = "https://github.com/you/agents-skills.git"
-ref  = "main"
 ```
+
+配好 `root` 后，在任意目录跑 `ces add/update/sync` 都不用再带 `--root`；
+省略时仍从当前目录向上查找 `skills.lock.d/` / `tools.lock.d/`。
 
 ## 注意
 

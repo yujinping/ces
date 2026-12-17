@@ -21,15 +21,7 @@ type app struct {
 }
 
 func newApp(rootFlag string) (*app, error) {
-	start := rootFlag
-	if start == "" {
-		wd, err := os.Getwd()
-		if err != nil {
-			return nil, err
-		}
-		start = wd
-	}
-	root, err := findRoot(start)
+	root, err := resolveRoot(rootFlag, "")
 	if err != nil {
 		return nil, err
 	}

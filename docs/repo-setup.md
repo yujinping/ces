@@ -98,6 +98,12 @@ cd ~/my-skills
 ces sync
 ```
 
+把仓库根写进 `~/.config/ces/config.toml` 后就不必 `cd` 了（等同每台电脑的 `--root`）：
+
+```toml
+root = "~/my-skills"
+```
+
 之后改技能：`add` / 直接编辑 `skills/` → `ces update` → git 提交推送 → `ces sync`。
 
 ### 消费机（不 clone 仓库）

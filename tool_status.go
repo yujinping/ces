@@ -22,12 +22,12 @@ func cmdToolStatus(args []string) int {
 	fs := flag.NewFlagSet("tool status", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	root, jsonOut := commonFlags(fs)
-	cfgPath := fs.String("config", "", "配置文件（默认仓库 config 或 ~/.config/skills/config.toml）")
+	cfgPath := fs.String("config", "", "配置文件（默认仓库 config 或 ~/.config/ces/config.toml）")
 	dir := fs.String("dir", "", "安装目录（默认配置 [tools].dir）")
 	if !parseOrFail(fs, args) {
 		return 2
 	}
-	rootDir, err := findRoot(defaultRoot(*root))
+	rootDir, err := resolveRoot(*root, *cfgPath)
 	if err != nil {
 		return fail(err)
 	}
@@ -122,16 +122,4 @@ func orDash(s string) string {
 		return "-"
 	}
 	return s
-}
-
-// defaultRoot 把可能为空的 --root 回落到当前目录。
-func defaultRoot(root string) string {
-	if root != "" {
-		return root
-	}
-	wd, err := os.Getwd()
-	if err != nil {
-		return "."
-	}
-	return wd
 }
